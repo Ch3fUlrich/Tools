@@ -118,8 +118,8 @@ fn configure_cors() -> CorsLayer {
     use tower_http::cors::AllowOrigin;
 
     CorsLayer::new()
-        .allow_methods([Method::GET, Method::POST])
-        .allow_headers([header::CONTENT_TYPE])
+        .allow_methods([Method::GET, Method::POST, Method::PUT, Method::DELETE, Method::OPTIONS])
+        .allow_headers([header::CONTENT_TYPE, header::AUTHORIZATION])
         .allow_credentials(true)
         .allow_origin(AllowOrigin::list(valid_origins))
 }

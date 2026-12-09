@@ -115,9 +115,73 @@ pub fn build_app(
         // Utilities
         .route("/api/tools/training/calculate-energy", post(crate::api::training::calculate_energy))
         .route("/api/tools/training/calculate-plates", post(crate::api::training::calculate_plates))
-        // Limit request body to 1 MB to prevent abuse
-        .layer(DefaultBodyLimit::max(1024 * 1024))
-        .layer(axum::extract::Extension(shared_pool));
+        // --- eBay Seller ---
+        .route(
+            "/api/tools/ebay/items",
+            get(crate::api::ebay::list_items).post(crate::api::ebay::create_item),
+        )
+        .route(
+            "/api/tools/ebay/items/{sku}",
+            put(crate::api::ebay::update_item).delete(crate::api::ebay::delete_item),
+        )
+        .route("/api/tools/ebay/items/import-json", post(crate::api::ebay::import_json_catalog))
+        .route("/api/tools/ebay/items/export-json", get(crate::api::ebay::export_json_catalog))
+        .route("/api/tools/ebay/validate", post(crate::api::ebay::validate_items))
+        .route("/api/tools/ebay/export-csv", post(crate::api::ebay::export_csv_handler))
+        .route("/api/tools/ebay/import-results", post(crate::api::ebay::import_results_handler))
+        .route("/api/tools/ebay/publish", post(crate::api::ebay::publish_handler))
+        .route(
+            "/api/tools/ebay/categories/search",
+            get(crate::api::ebay::search_categories_handler),
+        )
+        .route(
+            "/api/tools/ebay/categories/{category_id}/rules",
+            get(crate::api::ebay::get_category_rules_handler),
+        )
+        .route("/api/tools/ebay/price-check", post(crate::api::ebay::price_check_handler))
+        .route("/api/tools/ebay/images/{id}/crop", post(crate::api::ebay::crop_temp_image_handler))
+        .route(
+            "/api/tools/ebay/images/{id}/split",
+            post(crate::api::ebay::split_temp_image_handler),
+        )
+        .route(
+            "/api/tools/ebay/images/{id}",
+            get(crate::api::ebay::serve_public_temp_image)
+                .delete(crate::api::ebay::delete_temp_image_handler),
+        )
+        .route("/api/tools/ebay/images/check", post(crate::api::ebay::check_images_handler))
+        .route(
+            "/api/tools/ebay/settings",
+            get(crate::api::ebay::get_settings_handler)
+                .put(crate::api::ebay::update_settings_handler),
+        )
+        .route("/api/tools/ebay/auth/url", get(crate::api::ebay::ebay_auth_url_handler))
+        .route("/api/tools/ebay/auth/exchange", post(crate::api::ebay::ebay_auth_exchange_handler))
+        .route(
+            "/api/tools/ebay/policies/discover",
+            post(crate::api::ebay::discover_policies_handler),
+        )
+        .route(
+            "/api/tools/ebay/tokens",
+            get(crate::api::ebay::list_tokens_handler).post(crate::api::ebay::create_token_handler),
+        )
+        .route("/api/tools/ebay/tokens/{id}", delete(crate::api::ebay::delete_token_handler))
+        .route("/api/tools/ebay/options", get(crate::api::ebay::get_options_handler))
+        .route("/api/tools/ebay/agent-guide", get(crate::api::ebay::agent_guide_handler))
+        // Limit standard request bodies to 1 MB to prevent abuse
+        .layer(DefaultBodyLimit::max(1024 * 1024));
 
-    app.layer(axum::extract::Extension(session_store))
+    // Separate router for photo upload and vision analysis endpoints (10 MB limit)
+    let large_routes = Router::new()
+        .route(
+            "/api/tools/ebay/images",
+            get(crate::api::ebay::list_temp_images_handler)
+                .post(crate::api::ebay::upload_temp_image),
+        )
+        .route("/api/tools/ebay/analyze", post(crate::api::ebay::analyze_handler))
+        .layer(DefaultBodyLimit::max(10 * 1024 * 1024));
+
+    app.merge(large_routes)
+        .layer(axum::extract::Extension(shared_pool))
+        .layer(axum::extract::Extension(session_store))
 }

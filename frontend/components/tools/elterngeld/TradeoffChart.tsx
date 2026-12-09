@@ -15,8 +15,8 @@ interface Props {
 }
 
 const WIDTH = 780;
-const HEIGHT = 300;
-const PAD = { top: 24, right: 20, bottom: 38, left: 76 };
+const HEIGHT = 324;
+const PAD = { top: 24, right: 20, bottom: 56, left: 96 };
 
 /**
  * Net position plotted against the declared profit. The curve is genuinely
@@ -99,10 +99,32 @@ export default function TradeoffChart({ points, optimum, lowProfit, highProfit }
       ))}
 
       {tickValues.map((value) => (
-        <text key={`x-${value}`} x={toX(value)} y={HEIGHT - 12} textAnchor="middle" fontSize={10} fill="var(--muted)">
+        <text key={`x-${value}`} x={toX(value)} y={HEIGHT - PAD.bottom + 18} textAnchor="middle" fontSize={10} fill="var(--muted)">
           {eur(value)}
         </text>
       ))}
+
+      <text
+        x={PAD.left + (WIDTH - PAD.left - PAD.right) / 2}
+        y={HEIGHT - 10}
+        textAnchor="middle"
+        fontSize={11}
+        fontWeight={600}
+        fill="var(--muted)"
+      >
+        {t('eg.chartXAxis')}
+      </text>
+      <text
+        x={16}
+        y={PAD.top + (HEIGHT - PAD.top - PAD.bottom) / 2}
+        transform={`rotate(-90, 16, ${PAD.top + (HEIGHT - PAD.top - PAD.bottom) / 2})`}
+        textAnchor="middle"
+        fontSize={11}
+        fontWeight={600}
+        fill="var(--muted)"
+      >
+        {t('eg.chartYAxis')}
+      </text>
 
       <path d={area} fill={`url(#${gradientId})`} />
       <path d={line} fill="none" stroke="#f59e0b" strokeWidth={2.5} strokeLinejoin="round" />
@@ -110,28 +132,32 @@ export default function TradeoffChart({ points, optimum, lowProfit, highProfit }
       {marker(lowProfit, t('eg.chartLower'))}
       {marker(highProfit, t('eg.chartHigher'))}
 
-      {optimum && (
-        <g>
-          <circle
-            cx={toX(optimum.annualProfit)}
-            cy={toY(optimum.netPosition)}
-            r={5.5}
-            fill="var(--success)"
-            stroke="var(--card-bg)"
-            strokeWidth={2}
-          />
-          <text
-            x={toX(optimum.annualProfit)}
-            y={toY(optimum.netPosition) - 12}
-            textAnchor="middle"
-            fontSize={11}
-            fontWeight={700}
-            fill="var(--success)"
-          >
-            {t('eg.chartBest', { profit: eur(optimum.annualProfit) })}
-          </text>
-        </g>
-      )}
+      {optimum && (() => {
+        const optX = toX(optimum.annualProfit);
+        const optAnchor = optX < PAD.left + 60 ? 'start' : optX > WIDTH - PAD.right - 60 ? 'end' : 'middle';
+        return (
+          <g>
+            <circle
+              cx={optX}
+              cy={toY(optimum.netPosition)}
+              r={5.5}
+              fill="var(--success)"
+              stroke="var(--card-bg)"
+              strokeWidth={2}
+            />
+            <text
+              x={optX}
+              y={toY(optimum.netPosition) - 12}
+              textAnchor={optAnchor}
+              fontSize={11}
+              fontWeight={700}
+              fill="var(--success)"
+            >
+              {t('eg.chartBest', { profit: eur(optimum.annualProfit) })}
+            </text>
+          </g>
+        );
+      })()}
     </svg>
   );
 }

@@ -28,6 +28,7 @@ export const en = {
     timeline: 'Timeline',
     training: 'Training',
     elterngeld: 'Elterngeld',
+    ebaySeller: 'eBay',
   },
 
   tools: {
@@ -64,6 +65,11 @@ export const en = {
         'Decide whether declaring a higher profit — and paying more income tax — pays for itself through higher Elterngeld.',
       shortDescription:
         'Weigh a higher declared profit and its income tax against the higher German Elterngeld it buys.',
+    },
+    ebaySeller: {
+      title: 'eBay Seller Studio',
+      description:
+        'Detect items from photos with AI, preview listing cards, validate against eBay rules, export Seller Hub CSVs, or publish via API.',
     },
   },
 
@@ -126,10 +132,26 @@ export const en = {
     childrenSection: 'Children & Mutterschaftsgeld',
     children: 'Children',
     childrenHint: 'for Kindergeld / Kinderfreibetrag',
+    maternityModeLegend: 'Employment status for Mutterschaftsgeld',
+    maternityJobless: 'Jobless',
+    maternitySelfEmployed: 'Self-employed',
+    maternityEmployed: 'Employed',
+    maternityJoblessElected: 'Krankengeld requested (13 €/day if not allowed to work)',
+    maternityJoblessElectedAria: 'Request Krankengeld for 13 euros per day Mutterschaftsgeld',
+    maternityJoblessHint:
+      'When jobless, you only receive Mutterschaftsgeld (13 €/day, i.e. 1,274 € for 14 weeks) if you request Krankengeld.',
     maternityElected: 'Krankengeld elected (§ 44 Abs. 2 SGB V)',
     maternityElectedAria: 'Krankengeld entitlement elected, which unlocks Mutterschaftsgeld',
     maternityHint:
       'Self-employed people only receive Mutterschaftsgeld after electing the Krankengeld entitlement, which raises the contribution rate by 0.6 pp and binds for years.',
+    maternityEmployedActive: 'Mutterschutz active (pre-Mutterschutz income)',
+    maternityEmployedActiveAria: 'Mutterschutz active based on income before Mutterschutz',
+    maternityEmployedHint:
+      'For employees, Mutterschaftsgeld depends on your net salary shortly before going into Mutterschutz (§ 20 MuSchG).',
+    preMutterschutzAnnual: 'Income before Mutterschutz',
+    preMutterschutzAnnualHint: '€/yr (0 = use profit)',
+    preMutterschutzMonthly: 'Net salary before Mutterschutz',
+    preMutterschutzMonthlyHint: '€/month',
     weeksBefore: 'Weeks before birth',
     weeksBeforeHint: '§ 3 (1) MuSchG',
     weeksAfter: 'Weeks after birth',
@@ -137,6 +159,25 @@ export const en = {
     weeks: 'wk',
     extraContribution: 'Extra contributions',
     extraContributionHint: 'total over the binding period',
+
+    insuranceCostsSection: 'Health Insurance & Deductions',
+    healthInsuranceRate: 'Health insurance rate',
+    healthInsuranceRateHint: '% of profit (96 % Sonderausgaben)',
+    jobPresetLegend: 'Occupation (insurance classification)',
+    jobTagesmutter: 'Tagesmutter',
+    jobOther: 'Other self-employed',
+    businessInsurancesHeading: 'Business insurances (Betriebsausgaben)',
+    businessInsurancesHint: 'Reduce profit directly — not counted as Sonderausgaben.',
+    businessLiability: 'Betriebshaftpflicht',
+    accidentInsurance: 'Unfallversicherung',
+    sonderausgabenHeading: 'Sonderausgaben (tax-deductible only)',
+    sonderausgabenHint: 'Do not reduce profit: KV 96 %, Pflege/Rente/Rürup 100 %, other partially.',
+    ruerupAnnual: 'Rürup-Rente',
+    ruerupHint: '100 % Sonderausgaben',
+    pensionInsuranceAnnual: 'Gesetzliche Rentenversicherung',
+    careInsuranceAnnual: 'Gesetzliche Pflegeversicherung',
+    otherInsuranceAnnual: 'Other insurances',
+    otherInsurancePct: 'Deductible share',
 
     // ── Verdict ──
     recommendation: 'Recommendation',
@@ -155,6 +196,9 @@ export const en = {
     colHigher: 'Higher profit',
     secAssessment: 'Assessment year (Bemessungszeitraum)',
     rowProfit: 'Declared profit (Gewinn)',
+    rowBusinessInsurance: 'Business insurances (Betriebsausgaben)',
+    rowHealthInsurance: 'Health insurance cost',
+    rowSonderausgaben: 'Sonderausgaben (tax deduction)',
     rowNetto: 'Elterngeld-Netto per month',
     rowRate: 'Replacement rate',
     rowBaseTax: 'Income tax + SolZ',
@@ -163,7 +207,7 @@ export const en = {
     rowBasisMonthly: 'Basiselterngeld per month',
     rowPlusMonthly: 'ElterngeldPlus per month',
     rowElterngeldGross: 'Elterngeld before crediting',
-    rowMaternity: 'Mutterschaftsgeld (14 wks)',
+    rowMaternity: 'Mutterschaftsgeld ({weeks} wks)',
     rowCredited: 'Elterngeld credited away (§ 3 BEEG)',
     rowContributions: 'Extra health-insurance contributions',
     rowBenefits: 'Benefits received in total',
@@ -203,6 +247,8 @@ export const en = {
     chartLower: 'lower',
     chartHigher: 'higher',
     chartBest: 'best {profit}',
+    chartXAxis: 'Declared annual profit (€)',
+    chartYAxis: 'Net position across both years (€)',
 
     // ── Method notes ──
     reasoningTitle: 'The reasoning & the equations',
@@ -278,6 +324,7 @@ export const de: Translated<typeof en> = {
     timeline: 'Zeitstrahl',
     training: 'Training',
     elterngeld: 'Elterngeld',
+    ebaySeller: 'eBay',
   },
 
   tools: {
@@ -315,6 +362,11 @@ export const de: Translated<typeof en> = {
         'Lohnt es sich, einen höheren Gewinn auszuweisen und mehr Einkommensteuer zu zahlen, um mehr Elterngeld zu bekommen?',
       shortDescription:
         'Vergleicht einen höheren ausgewiesenen Gewinn und dessen Steuer mit dem dadurch höheren Elterngeld.',
+    },
+    ebaySeller: {
+      title: 'eBay-Verkaufsstudio',
+      description:
+        'Artikel per KI aus Fotos erkennen, als Vorschaukarten prüfen, nach eBay-Regeln validieren, Seller-Hub-CSV exportieren oder per API veröffentlichen.',
     },
   },
 
@@ -376,10 +428,26 @@ export const de: Translated<typeof en> = {
     childrenSection: 'Kinder & Mutterschaftsgeld',
     children: 'Kinder',
     childrenHint: 'für Kindergeld / Kinderfreibetrag',
+    maternityModeLegend: 'Status für das Mutterschaftsgeld',
+    maternityJobless: 'Arbeitslos / ohne Job',
+    maternitySelfEmployed: 'Selbstständig',
+    maternityEmployed: 'Angestellt',
+    maternityJoblessElected: 'Krankengeld beantragt (13 €/Tag bei Beschäftigungsverbot)',
+    maternityJoblessElectedAria: 'Krankengeld beantragen für 13 Euro pro Tag Mutterschaftsgeld',
+    maternityJoblessHint:
+      'Ohne Job erhältst du Mutterschaftsgeld (13 €/Tag, d. h. 1.274 € für 14 Wochen) nur auf Antrag auf Krankengeld.',
     maternityElected: 'Krankengeld gewählt (§ 44 Abs. 2 SGB V)',
     maternityElectedAria: 'Krankengeldwahlerklärung abgegeben, dadurch Anspruch auf Mutterschaftsgeld',
     maternityHint:
       'Selbstständige erhalten Mutterschaftsgeld nur mit Krankengeldwahlerklärung. Sie erhöht den Beitragssatz um 0,6 Prozentpunkte und bindet für mehrere Jahre.',
+    maternityEmployedActive: 'Mutterschutz aktiv (Einkommen vor Mutterschutz)',
+    maternityEmployedActiveAria: 'Mutterschutz aktiv basierend auf Einkommen vor Mutterschutz',
+    maternityEmployedHint:
+      'Für Angestellte richtet sich das Mutterschaftsgeld nach dem Nettoverdienst kurz vor dem Mutterschutz (§ 20 MuSchG).',
+    preMutterschutzAnnual: 'Einkommen vor Mutterschutz',
+    preMutterschutzAnnualHint: '€/Jahr (0 = Gewinn nutzen)',
+    preMutterschutzMonthly: 'Nettolohn vor Mutterschutz',
+    preMutterschutzMonthlyHint: '€/Monat',
     weeksBefore: 'Wochen vor der Geburt',
     weeksBeforeHint: '§ 3 Abs. 1 MuSchG',
     weeksAfter: 'Wochen nach der Geburt',
@@ -387,6 +455,25 @@ export const de: Translated<typeof en> = {
     weeks: 'Wo',
     extraContribution: 'Mehrbeiträge',
     extraContributionHint: 'gesamt über die Bindungsfrist',
+
+    insuranceCostsSection: 'Krankenkasse & Abzüge',
+    healthInsuranceRate: 'Krankenkassensatz',
+    healthInsuranceRateHint: '% vom Gewinn (96 % Sonderausgaben)',
+    jobPresetLegend: 'Tätigkeit (Versicherungszuordnung)',
+    jobTagesmutter: 'Tagesmutter',
+    jobOther: 'Sonstige Selbstständige',
+    businessInsurancesHeading: 'Betriebliche Versicherungen (Betriebsausgaben)',
+    businessInsurancesHint: 'Mindern direkt den Gewinn — keine Sonderausgaben.',
+    businessLiability: 'Betriebshaftpflicht',
+    accidentInsurance: 'Unfallversicherung',
+    sonderausgabenHeading: 'Sonderausgaben (nur steuermindernd)',
+    sonderausgabenHint: 'Mindern nicht den Gewinn: KV 96 %, Pflege/Rente/Rürup 100 %, sonstige anteilig.',
+    ruerupAnnual: 'Rürup-Rente',
+    ruerupHint: '100 % Sonderausgaben',
+    pensionInsuranceAnnual: 'Gesetzliche Rentenversicherung',
+    careInsuranceAnnual: 'Gesetzliche Pflegeversicherung',
+    otherInsuranceAnnual: 'Sonstige Versicherungen',
+    otherInsurancePct: 'Abzugsfähiger Anteil',
 
     recommendation: 'Empfehlung',
     verdictWash:
@@ -403,6 +490,9 @@ export const de: Translated<typeof en> = {
     colHigher: 'Höherer Gewinn',
     secAssessment: 'Bemessungsjahr (Bemessungszeitraum)',
     rowProfit: 'Ausgewiesener Gewinn',
+    rowBusinessInsurance: 'Betriebliche Versicherungen (Betriebsausgaben)',
+    rowHealthInsurance: 'Krankenkassenbeitrag',
+    rowSonderausgaben: 'Sonderausgaben (Steuerabzug)',
     rowNetto: 'Elterngeld-Netto pro Monat',
     rowRate: 'Ersatzrate',
     rowBaseTax: 'Einkommensteuer + SolZ',
@@ -411,7 +501,7 @@ export const de: Translated<typeof en> = {
     rowBasisMonthly: 'Basiselterngeld pro Monat',
     rowPlusMonthly: 'ElterngeldPlus pro Monat',
     rowElterngeldGross: 'Elterngeld vor Anrechnung',
-    rowMaternity: 'Mutterschaftsgeld (14 Wochen)',
+    rowMaternity: 'Mutterschaftsgeld ({weeks} Wochen)',
     rowCredited: 'Angerechnetes Elterngeld (§ 3 BEEG)',
     rowContributions: 'Mehrbeiträge Krankenversicherung',
     rowBenefits: 'Leistungen insgesamt',
@@ -448,6 +538,8 @@ export const de: Translated<typeof en> = {
     chartLower: 'niedriger',
     chartHigher: 'höher',
     chartBest: 'best {profit}',
+    chartXAxis: 'Ausgewiesener Jahresgewinn (€)',
+    chartYAxis: 'Netto-Ergebnis über beide Jahre (€)',
 
     reasoningTitle: 'Begründung & Formeln',
     intro:

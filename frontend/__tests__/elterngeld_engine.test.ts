@@ -16,6 +16,7 @@ import {
   compareScenarios,
   elterngeldAmount,
   elterngeldNetto,
+  evaluateScenario,
   findOptimum,
   mutterschaftsgeld,
   replacementRate,
@@ -425,6 +426,16 @@ describe('Mutterschaftsgeld (§ 24i SGB V) and the § 3 BEEG credit', () => {
     expect(high.maternity!.netGain).toBeGreaterThan(low.maternity!.netGain);
   });
 
+  it('caps Arbeitnehmer-Pauschbetrag at actual employment gross when below 1,230 EUR', () => {
+    const lowEmp = elterngeldNetto({ ...baseProfile, annualProfit: 0, annualEmploymentGross: 600 });
+    expect(lowEmp.annualBase).toBe(600);
+    expect(lowEmp.taxSimulationBase).toBeGreaterThanOrEqual(0);
+    // Without cap, 600 - 1230 would be clamped, same as 0, whereas Vorsorgepauschale still applies cleanly.
+    const zeroEmp = elterngeldNetto({ ...baseProfile, annualProfit: 0, annualEmploymentGross: 0 });
+    expect(lowEmp.monthlyGross).toBeCloseTo(50, 6);
+    expect(zeroEmp.monthlyGross).toBe(0);
+  });
+
   it('raises the total benefits above the Elterngeld alone', () => {
     const withoutMg = compareScenarios([{ label: 'a', annualProfit: 24_470.36 }], baseProfile, baseHousehold);
     const withMg = compareScenarios([{ label: 'a', annualProfit: 24_470.36 }], baseProfile, withMaternity);
@@ -434,6 +445,170 @@ describe('Mutterschaftsgeld (§ 24i SGB V) and the § 3 BEEG credit', () => {
     expect(withMg.scenarios[0].netPosition).toBeGreaterThan(
       withoutMg.scenarios[0].netPosition + withMg.scenarios[0].maternity!.netGain - 1,
     );
+  });
+
+  it('computes 13 EUR/day (1,274 EUR for 14 weeks) in jobless mode only when Krankengeld is requested', () => {
+    const disabled = mutterschaftsgeld(
+      baseProfile,
+      { enabled: false, mode: 'jobless', weeksBefore: 6, weeksAfter: 8, extraContributionTotal: 0 },
+      674.44,
+      2026,
+    );
+    expect(disabled).toBeNull();
+
+    const enabled = mutterschaftsgeld(
+      baseProfile,
+      { enabled: true, mode: 'jobless', weeksBefore: 6, weeksAfter: 8, extraContributionTotal: 540 },
+      674.44,
+      2026,
+    )!;
+    expect(enabled.dailyRate).toBe(13);
+    expect(enabled.total).toBeCloseTo(13 * 98, 6);
+    expect(enabled.extraContributionTotal).toBe(0);
+  });
+
+  it('uses pre-Mutterschutz income for employed and self-employed modes and credits ElterngeldPlus months', () => {
+    const employed = mutterschaftsgeld(
+      baseProfile,
+      { enabled: true, mode: 'employed', preMutterschutzIncome: 2_100, weeksBefore: 6, weeksAfter: 8, extraContributionTotal: 0 },
+      1_200,
+      2026,
+    )!;
+    expect(employed.dailyRate).toBeCloseTo(70, 6);
+    expect(employed.total).toBeCloseTo(70 * 98, 6);
+
+    const plusOnly = mutterschaftsgeld(
+      { ...baseProfile, basisMonths: 0, plusMonths: 12 },
+      { enabled: true, mode: 'jobless', weeksBefore: 6, weeksAfter: 8, extraContributionTotal: 0 },
+      800,
+      2026,
+    )!;
+    expect(plusOnly.elterngeldCredited).toBeGreaterThan(0);
+  });
+});
+
+describe('health insurance, Sonderausgaben, Betriebsausgaben, and single filing', () => {
+  it('deducts 14% health insurance from net position and counts 96% as Sonderausgaben without lowering profit', () => {
+    const base = evaluateScenario('base', { ...baseProfile, annualProfit: 40_000 }, baseHousehold, 40_000);
+    const withKv = evaluateScenario(
+      'kv',
+      { ...baseProfile, annualProfit: 40_000 },
+      {
+        ...baseHousehold,
+        insuranceCosts: {
+          healthInsuranceRate: 0.14,
+          ruerupAnnual: 0,
+          pensionInsuranceAnnual: 0,
+          careInsuranceAnnual: 0,
+          otherInsuranceAnnual: 0,
+          otherInsuranceDeductibleRate: 0,
+          businessLiabilityAnnual: 0,
+          accidentInsuranceAnnual: 0,
+        },
+      },
+      40_000,
+    );
+
+    expect(withKv.effectiveProfit).toBe(40_000);
+    expect(withKv.netto.monthlyNetto).toBe(base.netto.monthlyNetto);
+    expect(withKv.healthInsuranceCost).toBeCloseTo(5_600, 6);
+    expect(withKv.sonderausgabenTotal).toBeCloseTo(5_600 * 0.96, 6);
+    expect(withKv.baseYearZvE).toBeCloseTo(40_000 - 5_600 * 0.96, 6);
+    expect(withKv.baseYearTax.total).toBeLessThan(base.baseYearTax.total);
+    expect(withKv.netPosition).toBeCloseTo(
+      base.netPosition - 5_600 + (base.baseYearTax.total - withKv.baseYearTax.total),
+      6,
+    );
+  });
+
+  it('adds 100% of Rürup/Renten/Pflege and partial other insurances to Sonderausgaben without reducing profit', () => {
+    const res = evaluateScenario(
+      'sonderausgaben',
+      { ...baseProfile, annualProfit: 40_000 },
+      {
+        ...baseHousehold,
+        insuranceCosts: {
+          healthInsuranceRate: 0,
+          ruerupAnnual: 3_000,
+          pensionInsuranceAnnual: 2_000,
+          careInsuranceAnnual: 1_000,
+          otherInsuranceAnnual: 1_000,
+          otherInsuranceDeductibleRate: 0.5,
+          businessLiabilityAnnual: 0,
+          accidentInsuranceAnnual: 0,
+        },
+      },
+      40_000,
+    );
+
+    expect(res.effectiveProfit).toBe(40_000);
+    expect(res.sonderausgabenTotal).toBeCloseTo(3_000 + 2_000 + 1_000 + 500, 6);
+    expect(res.baseYearZvE).toBeCloseTo(40_000 - 6_500, 6);
+  });
+
+  it('treats Betriebshaftpflicht and Unfallversicherung as profit-reducing Betriebsausgaben, NOT Sonderausgaben', () => {
+    const res = evaluateScenario(
+      'business',
+      { ...baseProfile, annualProfit: 30_000 },
+      {
+        ...baseHousehold,
+        insuranceCosts: {
+          healthInsuranceRate: 0,
+          ruerupAnnual: 0,
+          pensionInsuranceAnnual: 0,
+          careInsuranceAnnual: 0,
+          otherInsuranceAnnual: 0,
+          otherInsuranceDeductibleRate: 0,
+          businessLiabilityAnnual: 400,
+          accidentInsuranceAnnual: 200,
+        },
+      },
+      30_000,
+    );
+
+    expect(res.businessInsuranceTotal).toBe(600);
+    expect(res.effectiveProfit).toBe(29_400);
+    expect(res.sonderausgabenTotal).toBe(0);
+    expect(res.netto.annualBase).toBe(29_400);
+    expect(res.baseYearZvE).toBe(29_400);
+  });
+
+  it('ignores partner income when filing is single and aligns sweepProfit with explicit referenceProfit', () => {
+    const singleWithPartner = evaluateScenario(
+      'single',
+      { ...baseProfile, annualProfit: 24_470.36 },
+      {
+        ...baseHousehold,
+        filing: 'single',
+        partnerIncomeBaseYear: 50_000,
+        partnerIncomeLeaveYear: 50_000,
+      },
+      13_421.69,
+    );
+    const singleZeroPartner = evaluateScenario(
+      'single0',
+      { ...baseProfile, annualProfit: 24_470.36 },
+      {
+        ...baseHousehold,
+        filing: 'single',
+        partnerIncomeBaseYear: 0,
+        partnerIncomeLeaveYear: 0,
+      },
+      13_421.69,
+    );
+    expect(singleWithPartner.netPosition).toBe(singleZeroPartner.netPosition);
+    expect(singleWithPartner.baseYearZvE).toBe(24_470.36);
+
+    const points = sweepProfit(baseProfile, baseHousehold, 13_421.69, 24_470.36, 2, 13_421.69);
+    const cmp = compareScenarios(
+      [
+        { label: 'low', annualProfit: 13_421.69 },
+        { label: 'high', annualProfit: 24_470.36 },
+      ],
+      baseProfile,
+      baseHousehold,
+    );
+    expect(points[1].netPosition).toBeCloseTo(cmp.scenarios[1].netPosition, 6);
   });
 });
 

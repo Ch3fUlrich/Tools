@@ -1,9 +1,10 @@
 'use client';
 
 import { useState } from 'react';
-import { loginUser } from '@/lib/api/client';
+import { loginUser, getUserProfile } from '@/lib/api/client';
 import { AutheliaButton } from './AutheliaButton';
 import { useAuthConfig } from './useAuthConfig';
+import { useOptionalAuth } from './AuthContext';
 
 interface AuthFormProps {
   onSuccess?: () => void;
@@ -12,9 +13,11 @@ interface AuthFormProps {
 }
 
 export function LoginForm({ onSuccess, onSwitchMode, onClose }: AuthFormProps) {
+  const auth = useOptionalAuth();
   const authConfig = useAuthConfig();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [remember, setRemember] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
 
@@ -24,6 +27,23 @@ export function LoginForm({ onSuccess, onSwitchMode, onClose }: AuthFormProps) {
     setError('');
     try {
       await loginUser({ email, password });
+      if (auth) {
+        let profile: { id: string; email: string; created_at: string } | null = null;
+        try {
+          if (typeof getUserProfile === 'function') {
+            const p = await getUserProfile();
+            if (p?.id) {
+              profile = { id: p.id, email: p.email, created_at: p.created_at };
+            }
+          }
+        } catch {
+          // Fallback to entered email if profile fetch is unmocked or transiently fails
+        }
+        auth.login(
+          profile ?? { id: email, email, created_at: new Date().toISOString() },
+          remember
+        );
+      }
       onSuccess?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Login failed');
@@ -123,7 +143,7 @@ export function LoginForm({ onSuccess, onSwitchMode, onClose }: AuthFormProps) {
 
         <div style={{display:'flex', alignItems:'center', justifyContent:'space-between'}}>
           <label className="modern-checkbox" style={{fontSize:'0.875rem', color:'var(--muted)'}}>
-            <input type="checkbox" name="remember" />
+            <input type="checkbox" name="remember" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
             <span className="box" aria-hidden>
               <svg aria-hidden="true" fill="currentColor" viewBox="0 0 20 20">
                 <path fillRule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clipRule="evenodd" />

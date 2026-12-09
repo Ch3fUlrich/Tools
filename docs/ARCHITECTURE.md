@@ -148,7 +148,7 @@ Every request: session_middleware reads cookie → looks up session → loads us
 AuthenticatedUser extractor provides user info to handlers
 ```
 
-Unauthenticated users can still use most tools. Dice history falls back to Redis session history (anonymous, 1h TTL), then to localStorage.
+Unauthenticated users can still use most tools. Dice history falls back to Redis session history (anonymous, 1h TTL), then to localStorage. For programmatic/AI agent access (e.g. eBay Seller Studio), `AuthenticatedUser` also accepts `Authorization: Bearer tools_pat_<token>`, verified against SHA-256 hashes in `user_api_tokens`.
 
 ---
 
@@ -158,9 +158,15 @@ Unauthenticated users can still use most tools. Dice history falls back to Redis
 |-------|---------|
 | `users` | User accounts (id, email, argon2 hash, display_name, created_at) |
 | `oauth_accounts` | OIDC/OAuth linked accounts (provider, subject, user_id) |
+| `user_api_tokens` | Scoped Personal Access Tokens (`tools_pat_...`, SHA-256 hashed) |
 | `elterngeld_inputs` | Saved optimizer scenarios, one owner each (`user_id`, `name`, JSONB `payload`) |
 | `dice_rolls` | Dice roll history (user_id nullable, payload jsonb, created_at) |
 | `substances` | Reference data for blood level calculator |
+| `training_*` | Training Tracker measurements, exercises, plans, workout sessions, sets |
+| `ebay_user_settings` | Per-user marketplace, shipping defaults, encrypted eBay OAuth & Vision LLM keys |
+| `ebay_items` | Per-user eBay listings (SKU, price, aspects JSONB, multi-photo URLs, per-item shipping override, listing status) |
+| `ebay_category_rules` | Cached eBay Taxonomy aspect & condition rules per marketplace/category |
+| `ebay_temp_images` | Temporary public hosted JPEG photos with expiration TTL (`token` lookup) |
 
 ---
 
@@ -230,7 +236,8 @@ Tools/
 │   │       ├── n26/page.tsx           N26 transaction analyzer tool page
 │   │       ├── timeline/page.tsx      Timeline builder tool page
 │   │       ├── training/page.tsx      Training tracker tool page
-│   │       └── elterngeld/page.tsx    Elterngeld optimizer tool page
+│   │       ├── elterngeld/page.tsx    Elterngeld optimizer tool page
+│   │       └── ebay-seller/page.tsx   eBay Seller Studio page
 │   │
 │   ├── components/
 │   │   ├── auth/                      Auth context, login/register forms, user profile, protected routes
@@ -250,7 +257,8 @@ Tools/
 │   │   │   ├── TrainingTracker.tsx    Workout logging, energy model, muscle heat map
 │   │   │   ├── training/              Training sub-panels (ActiveWorkout, ExerciseCatalog, …)
 │   │   │   ├── ElterngeldOptimizer.tsx   German Elterngeld vs income tax decision tool
-│   │   │   └── elterngeld/            ScenarioTable, FilingAdvice, TradeoffChart, MethodNotes, Sources
+│   │   │   ├── elterngeld/            ScenarioTable, FilingAdvice, TradeoffChart, MethodNotes, Sources
+│   │   │   └── ebay/                  EbaySellerTool, ListingPreviewCard, ListingGridView, ListingTableView, ListingEditorModal, ShippingPicker, AiPhotoIntake, EbaySettingsPanel, EbayAgentGuide
 │   │   └── ui/
 │   │       ├── Button.tsx             Typed button (primary, ghost, success, danger variants)
 │   │       ├── Card.tsx               Card container
@@ -267,8 +275,12 @@ Tools/
 │   │       └── Dropdown.tsx           Generic select wrapper
 │   │
 │   ├── lib/
-│   │   ├── api/client.ts             Every backend API call — single source of truth
+│   │   ├── api/
+│   │   │   ├── client.ts             Every backend API call — single source of truth
+│   │   │   └── ebay.ts               Typed eBay Seller Studio client (re-exported by client.ts)
 │   │   ├── animations.ts             Reusable Tailwind animation class strings
+│   │   ├── ebayOptions.ts            Fallback shipping/option catalogue matching backend/src/tools/ebay/options.rs
+│   │   ├── sanitizeHtml.ts           Strict allowlist HTML sanitizer for listing descriptions
 │   │   ├── theme.ts                  Theme persistence (localStorage + system preference)
 │   │   ├── i18n/                     Language helpers + the EN/DE message catalogues
 │   │   ├── local/                    Browser-side computation (see "Offline computation")
@@ -279,7 +291,7 @@ Tools/
 │   │   │   ├── elterngeld.ts         BEEG model — no backend counterpart, by design
 │   │   │   ├── dice.ts, fatLoss.ts, n26.ts, training*.ts
 │   │   ├── test-utils.tsx            TestWrapper for rendering components with providers
-│   │   └── types/dice.ts             Shared TypeScript types for dice API
+│   │   └── types/                    Shared TypeScript types (dice.ts, ebay.ts)
 │   │
 │   ├── __mocks__/next-font-google.ts Stub — next/font is a build-time transform Vitest cannot run
 │   ├── __tests__/                    All Vitest test files
@@ -298,16 +310,18 @@ Tools/
 │   │   │   ├── dice_history.rs       POST /tools/dice/save, GET /tools/dice/history
 │   │   │   ├── fat_loss.rs           POST /tools/fat-loss — body composition calculation
 │   │   │   ├── bloodlevel.rs         POST /tools/bloodlevel/calculate, GET /substances
-│   │   │   └── n26_analyzer.rs       POST /tools/n26-analyzer — transaction categorization
+│   │   │   ├── n26_analyzer.rs       POST /tools/n26-analyzer — transaction categorization
+│   │   │   └── ebay.rs               /api/tools/ebay/* — catalog, options, images, AI vision, CSV, publish, PATs
 │   │   ├── tools/
 │   │   │   ├── auth.rs               argon2id hashing, user registration helpers
 │   │   │   ├── session.rs            Redis session CRUD (create, get, destroy)
 │   │   │   ├── dice.rs               Dice rolling algorithm (CSPRNG, advantage/disadvantage)
 │   │   │   ├── fat_loss.rs           Fat vs muscle loss formula (1 kg fat=7000 kcal, 1 kg muscle=1200 kcal)
 │   │   │   ├── bloodlevel.rs         Pharmacokinetic elimination model (half-life decay)
-│   │   │   └── n26_analyzer.rs       JSON parsing, transaction aggregation by category
+│   │   │   ├── n26_analyzer.rs       JSON parsing, transaction aggregation by category
+│   │   │   └── ebay/                 options, crypto, csv_export, validation, images, ebay_client, llm_vision
 │   │   └── middleware/
-│   │       └── session_middleware.rs  AuthenticatedUser extractor — reads sid cookie, validates session
+│   │       └── session_middleware.rs  AuthenticatedUser extractor — reads sid cookie or Bearer tools_pat_ token
 │   ├── migrations/                   SQL migrations (date-prefixed, run by sqlx on startup)
 │   ├── Cargo.lock                    Committed for reproducible builds (--locked in CI)
 │   └── tests/                        Integration tests (require TEST_DATABASE_URL)
@@ -340,7 +354,15 @@ Tools/
 │   ├── DOCKER.md                     Docker deployment guide
 │   ├── CONTRIBUTING.md               Contribution guidelines
 │   ├── SECURITY.md                   Security policy and vulnerability reporting
-│   └── DESIGN.md                     UI/UX design principles and color system
+│   ├── DESIGN.md                     UI/UX design principles and color system
+│   ├── EBAY_SELLER.md                eBay Seller Studio guide and remote agent API
+│   └── AI_ASSISTANT.md               AI tooling, skills, slash commands, and pitfalls
+│
+├── .claude/
+│   ├── commands/new-tool.md          /new-tool scaffold command
+│   └── skills/
+│       ├── test-and-lint.md          Pre-push local verification checklist
+│       └── ebay-seller/SKILL.md      AI agent skill for eBay Seller Studio API
 │
 ├── docker-compose.yml                Full-stack dev: backend + frontend + Postgres + Redis
 ├── CLAUDE.md                         Agent conventions (read by Claude Code at session start)

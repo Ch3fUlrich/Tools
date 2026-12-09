@@ -142,6 +142,18 @@ Builds editable visual timelines with stages, arrows, range blocks, legend group
 
 ---
 
+### 🏷️ eBay Seller Studio
+Turns product photos into validated eBay listings with an interactive Preview Card grid, compact Multi-Article Grid, inline Editable Table, and remote AI-agent automation.
+
+**Why this exists:** Creating eBay Seller Hub listings by hand requires writing SEO titles (<=80 chars), sanitized HTML descriptions, category specifics, condition codes, and shipping tariffs across many photos. eBay Seller Studio provides a single-source-of-truth workspace stored in PostgreSQL and accessible both via the web UI and via scoped Personal Access Tokens (`tools_pat_...`) for AI agents on any device.
+
+- **Multiple views:** Switch between **Preview Cards** (photo carousel, price & start bid, clickable shipping option pill, sanitized HTML description preview), **Compact Grid** (dense multi-article grid), and **Editable Table**.
+- **Single-source-of-truth options & shipping catalogue:** All constrained controls (German/US/UK parcel tariffs from `Abholung €0.00` to `DHL Paket 31,5 kg €19.99`, formats, conditions, dispatch days, durations, returns, TTLs) come from `GET /api/tools/ebay/options` and render as clickable buttons with per-item DB overrides (`ebay_items.shipping_service`, `shipping_cost`).
+- **Multi-photo hosting & AI Vision:** Upload multiple photos per article (with split-grid & crop tools), inspect every photo in a reorderable gallery strip, or connect any OpenAI-compatible Vision model (`OpenAI`, `Gemini`, `OpenRouter`, local `Ollama`).
+- **Export or publish directly:** Validate all rules, export a UTF-8 BOM Seller Hub CSV (`Add` / `Revise`) and re-import Seller Hub reports so live listings are never duplicated, or publish directly via the eBay Sell Inventory API when OAuth & business policies are configured.
+
+---
+
 ## Quick Start
 
 ### Option A — Docker (recommended)
@@ -218,8 +230,12 @@ Visit **https://ch3fulrich.github.io/Tools/** to see the current build of the fr
 | [docs/DOCKER.md](docs/DOCKER.md) | Docker deployment, environment variables, production checklist, CI/CD |
 | [docs/SECURITY.md](docs/SECURITY.md) | Internal security guidelines for contributors (the reporting policy is the root [SECURITY.md](SECURITY.md)) |
 | [docs/DESIGN.md](docs/DESIGN.md) | UI design principles, color system, component guidelines |
+| [docs/EBAY_SELLER.md](docs/EBAY_SELLER.md) | eBay Seller Studio guide, shipping tariff catalogue, and remote agent API |
+| [docs/AI_ASSISTANT.md](docs/AI_ASSISTANT.md) | AI assistant workflow, custom skills, slash commands, and UI pitfalls |
 | [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md) | How to contribute, PR process, coding standards |
 | [CLAUDE.md](CLAUDE.md) | Conventions for AI agents working in this repo — component APIs, MCP setup, known pitfalls |
+| [.claude/skills/ebay-seller/SKILL.md](.claude/skills/ebay-seller/SKILL.md) | Agent skill for operating eBay Seller Studio via PAT + REST API |
+| [.claude/skills/test-and-lint.md](.claude/skills/test-and-lint.md) | Local verification checklist before pushing |
 
 ---
 
@@ -260,6 +276,17 @@ GET   /api/tools/training/muscles
 POST  /api/tools/training/calculate-energy
 POST  /api/tools/training/calculate-plates
 GET   /api/tools/training/stats/{energy|volume|muscle-energy}
+
+eBay Seller Studio (public guide/options + image download; remaining routes accept sid cookie OR Bearer tools_pat_<token>):
+GET    /api/tools/ebay/agent-guide                  — machine-readable agent API contract (public)
+GET    /api/tools/ebay/options?marketplace=EBAY_DE  — canonical shipping tariffs & constrained options (public)
+GET    /api/tools/ebay/images/{token}               — temporary public image download (CORS/CORP-safe)
+GET/POST /api/tools/ebay/images[/{id}/crop|/split]  — stage, split, crop, delete multi-article photos
+POST   /api/tools/ebay/analyze                      — AI Vision article detection & drafting
+GET/POST/PUT/DELETE /api/tools/ebay/items[/{sku}]   — per-user listing CRUD (with per-item shipping)
+GET/POST /api/tools/ebay/validate|export-csv|import-results|publish
+GET/PUT  /api/tools/ebay/settings                   — encrypted LLM/eBay keys & seller defaults
+GET/POST/DELETE /api/tools/ebay/tokens[/{id}]       — manage scoped Personal Access Tokens (PAT)
 ```
 
 The **Elterngeld Optimizer** has no endpoint at all, and neither does the offline path of the

@@ -1161,3 +1161,6 @@ export async function calculatePlates(
     }
   );
 }
+
+// ─── eBay Seller ─────────────────────────────────────────────────────────────
+export * from '@/lib/api/ebay';

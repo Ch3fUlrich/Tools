@@ -26,9 +26,20 @@ const snapshot: ElterngeldSnapshot = {
   childless: true,
   children: '2',
   maternityEnabled: true,
+  maternityMode: 'jobless',
+  preMutterschutzIncome: '0',
   weeksBefore: '6',
   weeksAfter: '8',
   extraContribution: '50',
+  jobPreset: 'tagesmutter',
+  healthInsuranceRate: '14',
+  ruerupAnnual: '0',
+  pensionInsuranceAnnual: '0',
+  careInsuranceAnnual: '0',
+  otherInsuranceAnnual: '0',
+  otherInsuranceDeductiblePct: '50',
+  businessLiabilityAnnual: '0',
+  accidentInsuranceAnnual: '0',
   basisMonths: '12',
   plusMonths: '4',
   duringLeave: '1000',
@@ -88,8 +99,32 @@ describe('elterngeld scenario payloads', () => {
   });
 
   it('rejects union values that are not part of the union', () => {
-    const loaded = fromPayload({ filing: 'divorced', profitDeltaKind: 'nope', baseYear: 1999 });
+    const loaded = fromPayload({
+      filing: 'divorced',
+      profitDeltaKind: 'nope',
+      baseYear: 1999,
+      maternityMode: 'freelance',
+      jobPreset: 'astronaut',
+    });
     expect(loaded).toEqual({});
+  });
+
+  it('loads older v1 payloads that omit newly added insurance and maternity fields', () => {
+    const legacyPayload = {
+      version: 1,
+      filing: 'married',
+      profitDeltaKind: 'timing',
+      baseYear: 2026,
+      leaveYear: 2026,
+      profitLow: '13421.69',
+      profitHigh: '24470.36',
+      pflichtRV: true,
+    };
+    const loaded = fromPayload(legacyPayload);
+    expect(loaded.filing).toBe('married');
+    expect(loaded.profitLow).toBe('13421.69');
+    expect(loaded).not.toHaveProperty('maternityMode');
+    expect(loaded).not.toHaveProperty('jobPreset');
   });
 
   it('accepts a year sent as a string', () => {

@@ -5,9 +5,11 @@ import {
   BASIS_MAX,
   BASIS_MIN,
   BEMESSUNG_CAP,
+  MUTTERSCHAFTSGELD_JOBLESS_DAILY,
   type HouseholdProfile,
   type ScenarioResult,
 } from '@/lib/local/elterngeld';
+import { getTariff } from '@/lib/local/germanTax';
 import { useTranslation } from '@/components/i18n/LanguageProvider';
 import { eur, eur2, percent } from './format';
 
@@ -76,6 +78,9 @@ export default function MethodNotes({ low, high, household, basisMonths }: Props
   const socialPercent = `${(n.socialRate * 100).toFixed(0)} %`;
   const extraTax = high.baseYearTax.total - low.baseYearTax.total;
   const extraElterngeld = high.amount.total - low.amount.total;
+  const leaveTariff = getTariff(household.leaveYear);
+  const maternityMode = household.maternity.mode ?? 'self_employed';
+  const employmentGross = Math.max(0, n.annualBase - high.effectiveProfit);
 
   return (
     <div>
@@ -84,8 +89,8 @@ export default function MethodNotes({ low, high, household, basisMonths }: Props
       </Note>
 
       <Step title={t('eg.step1')} open>
-        <Equation>{`monthly gross     = Gewinn / 12
-                  = ${eur2(high.annualProfit)} / 12 = ${eur2(n.monthlyGross)}
+        <Equation>{`monthly gross     = ${employmentGross > 0 ? '(Gewinn + Bruttoarbeitslohn)' : 'Gewinn'} / 12
+                  = ${eur2(n.annualBase)} / 12 = ${eur2(n.monthlyGross)}
 
 social deductions = monthly gross × ${socialPercent}
                     (§ 2f: 9 % health + 10 % pension + 2 % unemployment,
@@ -114,7 +119,7 @@ higher profit: netto ${eur2(high.netto.monthlyNetto)}  →  ${percent(high.amoun
       </Step>
 
       <Step title={t('eg.step3')}>
-        <Equation>{`Basiselterngeld = clamp(rate × min(netto, ${eur(BEMESSUNG_CAP)}) − net income during leave,
+        <Equation>{`Basiselterngeld = clamp(rate × (min(netto, ${eur(BEMESSUNG_CAP)}) − net income during leave),
                         ${eur(BASIS_MIN)}, ${eur(BASIS_MAX)})
                 + Geschwisterbonus (10 %, at least 75 €)
                 + 300 € per further child of a multiple birth
@@ -127,8 +132,14 @@ higher profit:  ${percent(high.amount.rate)} × ${eur2(high.amount.cappedNetto)}
 
       {high.maternity && (
         <Step title={t('eg.step4')}>
-          <Equation>{`daily rate = 70 % × contributory income / 360
-           = 70 % × ${eur2(Math.min(high.annualProfit, 69_750))} / 360 = ${eur2(high.maternity.dailyRate)}
+          <Equation>{`${
+            maternityMode === 'jobless'
+              ? `daily rate = ${eur2(MUTTERSCHAFTSGELD_JOBLESS_DAILY)} / day (jobless + Krankengeld requested)`
+              : maternityMode === 'employed'
+                ? `daily rate = pre-Mutterschutz net / 30 = ${eur2(high.maternity.dailyRate)}`
+                : `daily rate = 70 % × contributory income / 360
+           = 70 % × ${eur2(Math.min((household.maternity.preMutterschutzIncome ?? 0) > 0 ? household.maternity.preMutterschutzIncome! : n.annualBase, leaveTariff.bbgKrankenversicherung))} / 360 = ${eur2(high.maternity.dailyRate)}`
+          }
 
 before birth (${high.maternity.daysBefore} days) = ${eur2(high.maternity.beforeBirth)}   ← kept in full
 after birth  (${high.maternity.daysAfter} days) = ${eur2(high.maternity.afterBirth)}   ← credited against Elterngeld
@@ -177,11 +188,12 @@ higher profit: ${eur2(high.leaveYearTaxWithoutProgression.total)} → ${eur2(hig
       </Step>
 
       <Step title={t('eg.step7')}>
-        <Equation>{`net position = base-year income after tax
+        <Equation>{`net position = base-year income after tax − health insurance (${eur2(high.healthInsuranceCost)})
+             + leave-year income + Kindergeld − leave-year tax (incl. Progressionsvorbehalt)
              + Elterngeld after the § 3 BEEG credit + Mutterschaftsgeld
              − extra health-insurance contributions
-             − leave-year tax (incl. Progressionsvorbehalt)
              + later relief on postponed write-offs
+             (Sonderausgaben: ${eur2(high.sonderausgabenTotal)} reduce tax only, not profit)
 
 lower profit:  ${eur2(low.netPosition)}
 higher profit: ${eur2(high.netPosition)}

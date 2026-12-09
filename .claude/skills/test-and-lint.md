@@ -47,6 +47,7 @@ pnpm --filter frontend run build
 ```
 
 - Must complete with "Compiled successfully" and no TypeScript errors.
+- Note: Next.js `16.4.x` may emit a one-time `SecurityFatalError` upgrade nudge on the very first run; retry `pnpm --filter frontend run build` immediately to complete the static export build.
 - A build failure means the deployed site would be broken.
 
 ## 5. Rust format and clippy
@@ -82,6 +83,8 @@ docker run --rm `
   -e DATABASE_URL=postgres://test:test@postgres:5432/tools_test `
   -e REDIS_URL=redis://redis:6379 `
   rust:1.90.0 cargo test --workspace --all-features --no-fail-fast
+# Also verify eBay Seller DB integration explicitly if running targeted tests:
+# rust:1.90.0 cargo test --test ebay_seller_tests
 docker compose -f docker-compose.deps.yml down -v
 ```
 
