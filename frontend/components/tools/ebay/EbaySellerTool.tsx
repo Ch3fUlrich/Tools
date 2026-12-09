@@ -21,6 +21,7 @@ import {
   validateEbayItems,
 } from '@/lib/api/client';
 import { DEFAULT_EBAY_OPTIONS } from '@/lib/ebayOptions';
+import { DEMO_EBAY_ITEMS, toUpsertPayload } from '@/lib/ebayExamples';
 import type {
   CategoryRules,
   EbayItem,
@@ -50,6 +51,8 @@ export const EbaySellerTool: React.FC = () => {
   const [settings, setSettings] = useState<EbaySellerSettings | null>(null);
   const [options, setOptions] = useState<EbayOptionsCatalogue>(DEFAULT_EBAY_OPTIONS);
   const [tempImages, setTempImages] = useState<TempImage[]>([]);
+  const [demoItems, setDemoItems] = useState<EbayItem[]>(DEMO_EBAY_ITEMS);
+  const [loadingExamples, setLoadingExamples] = useState(false);
 
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'pending' | 'listed' | 'failed'>('all');
@@ -283,6 +286,22 @@ export const EbaySellerTool: React.FC = () => {
     }
   };
 
+  const handleLoadExamples = async () => {
+    setLoadingExamples(true);
+    setError(null);
+    try {
+      for (const example of DEMO_EBAY_ITEMS) {
+        await createEbayItem(toUpsertPayload(example));
+      }
+      setNotice(`Loaded ${DEMO_EBAY_ITEMS.length} example listings into your catalog.`);
+      await loadWorkspace();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load example listings');
+    } finally {
+      setLoadingExamples(false);
+    }
+  };
+
   return (
     <div className="p-6 lg:p-8 space-y-6">
       {/* Top Tab Bar */}
@@ -363,26 +382,234 @@ export const EbaySellerTool: React.FC = () => {
       </div>
 
       {!isAuthenticated && tab !== 'guide' ? (
-        <CardSection title="Sign In Required for Persistent Workspace" gradient="from-sky-400 to-indigo-500">
-          <div className="space-y-3 text-sm" style={{ color: 'var(--fg-secondary)' }}>
-            <p>
-              Sign in to store your article catalog, temporary hosted photos, encrypted eBay/LLM API keys,
-              and Personal Access Tokens for remote AI agents in PostgreSQL.
-            </p>
-            <div className="flex gap-3 flex-wrap">
-              <Link href="/auth" className="btn-primary px-5 py-2.5 text-sm font-semibold no-underline">
-                Sign In / Create Account
-              </Link>
-              <button
-                type="button"
-                onClick={() => setTab('guide')}
-                className="btn-ghost px-4 py-2.5 text-sm"
-              >
-                View AI Agent &amp; Workflow Guide
-              </button>
+        <div className="space-y-6">
+          <CardSection title="Sign In Required for Persistent Workspace" gradient="from-sky-400 to-indigo-500">
+            <div className="space-y-3 text-sm" style={{ color: 'var(--fg-secondary)' }}>
+              <p>
+                Sign in to store your article catalog, temporary hosted photos, encrypted eBay/LLM API keys,
+                and Personal Access Tokens for remote AI agents in PostgreSQL.
+              </p>
+              <div className="flex gap-3 flex-wrap">
+                <Link href="/auth" className="btn-primary px-5 py-2.5 text-sm font-semibold no-underline">
+                  Sign In / Create Account
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => setTab('guide')}
+                  className="btn-ghost px-4 py-2.5 text-sm"
+                >
+                  View AI Agent &amp; Workflow Guide
+                </button>
+              </div>
             </div>
-          </div>
-        </CardSection>
+          </CardSection>
+
+          {notice && (
+            <div
+              className="p-3 rounded-xl text-sm font-medium"
+              style={{
+                background: 'rgba(16,185,129,0.12)',
+                border: '1px solid var(--success)',
+                color: 'var(--success)',
+              }}
+            >
+              {notice}
+            </div>
+          )}
+
+          <CardSection title="Interactive Example Preview (Demo)" gradient="from-amber-400 to-orange-500">
+            <div className="space-y-4">
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
+                  gap: '0.75rem',
+                }}
+              >
+                {[
+                  {
+                    step: '1. Upload Photos / Draft',
+                    text: 'Drop multi-angle article photos or let AI Vision detect title, category, condition, and specs.',
+                  },
+                  {
+                    step: '2. Preview Cards & Pick Shipping',
+                    text: 'Switch between Preview Cards, Compact Grid, and Table views and pick canonical parcel rates.',
+                  },
+                  {
+                    step: '3. Export CSV or Publish',
+                    text: 'Download Seller Hub CSV, publish directly via eBay API, or automate from any agent with a PAT.',
+                  },
+                ].map((item) => (
+                  <div
+                    key={item.step}
+                    style={{
+                      padding: '0.75rem',
+                      borderRadius: '0.75rem',
+                      background: 'var(--input-bg)',
+                      border: '1px solid var(--card-border)',
+                    }}
+                  >
+                    <div className="text-xs font-bold mb-1" style={{ color: 'var(--fg)' }}>
+                      {item.step}
+                    </div>
+                    <p className="text-xs" style={{ color: 'var(--muted)' }}>
+                      {item.text}
+                    </p>
+                  </div>
+                ))}
+              </div>
+
+              <div
+                style={{
+                  display: 'flex',
+                  flexWrap: 'wrap',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '0.75rem',
+                }}
+              >
+                <div
+                  role="group"
+                  aria-label="Demo view mode"
+                  style={{
+                    background: 'var(--input-bg)',
+                    border: '1px solid var(--card-border)',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '0.25rem',
+                    padding: '0.25rem',
+                    borderRadius: '0.5rem',
+                  }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => setViewMode('cards')}
+                    className={`op-btn ${viewMode === 'cards' ? 'active' : ''}`}
+                  >
+                    Preview Cards
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setViewMode('grid')}
+                    className={`op-btn ${viewMode === 'grid' ? 'active' : ''}`}
+                  >
+                    Compact Grid
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setViewMode('table')}
+                    className={`op-btn ${viewMode === 'table' ? 'active' : ''}`}
+                  >
+                    Table
+                  </button>
+                </div>
+
+                {demoItems.length !== DEMO_EBAY_ITEMS.length && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDemoItems(DEMO_EBAY_ITEMS);
+                      setNotice('Demo listings reset to defaults.');
+                    }}
+                    className="btn-ghost px-3 py-1.5 text-xs font-semibold"
+                  >
+                    Reset Demo
+                  </button>
+                )}
+              </div>
+
+              {viewMode === 'cards' ? (
+                <div
+                  className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5"
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))',
+                    gap: '1.25rem',
+                  }}
+                >
+                  {demoItems.map((item) => (
+                    <ListingPreviewCard
+                      key={item.sku}
+                      item={item}
+                      issues={[]}
+                      settings={null}
+                      options={options}
+                      onEdit={() =>
+                        setNotice('Demo preview: sign in to edit and save your own listings permanently.')
+                      }
+                      onDelete={(sku) => {
+                        setDemoItems((prev) => prev.filter((it) => it.sku !== sku));
+                        setNotice(`Demo: removed ${sku} from preview.`);
+                      }}
+                      onPublishOne={() =>
+                        setNotice('Sign in and add eBay API keys in Settings to publish directly.')
+                      }
+                      onUpdateShipping={async (target, shippingService, shippingCost) => {
+                        setDemoItems((prev) =>
+                          prev.map((it) =>
+                            it.sku === target.sku ? { ...it, shippingService, shippingCost } : it
+                          )
+                        );
+                        setNotice(
+                          shippingService
+                            ? `Demo: updated shipping for ${target.sku}: ${shippingService} (€${(shippingCost ?? 0).toFixed(2)})`
+                            : `Demo: reset shipping for ${target.sku} to account default.`
+                        );
+                      }}
+                      publishing={false}
+                    />
+                  ))}
+                </div>
+              ) : viewMode === 'grid' ? (
+                <ListingGridView
+                  items={demoItems}
+                  issuesBySku={{}}
+                  settings={null}
+                  options={options}
+                  onEdit={() =>
+                    setNotice('Demo preview: sign in to edit and save your own listings permanently.')
+                  }
+                  onDelete={(sku) => {
+                    setDemoItems((prev) => prev.filter((it) => it.sku !== sku));
+                    setNotice(`Demo: removed ${sku} from preview.`);
+                  }}
+                  onUpdateShipping={async (target, shippingService, shippingCost) => {
+                    setDemoItems((prev) =>
+                      prev.map((it) =>
+                        it.sku === target.sku ? { ...it, shippingService, shippingCost } : it
+                      )
+                    );
+                    setNotice(
+                      shippingService
+                        ? `Demo: updated shipping for ${target.sku}: ${shippingService} (€${(shippingCost ?? 0).toFixed(2)})`
+                        : `Demo: reset shipping for ${target.sku} to account default.`
+                    );
+                  }}
+                />
+              ) : (
+                <ListingTableView
+                  items={demoItems}
+                  issuesBySku={{}}
+                  settings={null}
+                  options={options}
+                  onQuickSave={async (updated) => {
+                    setDemoItems((prev) =>
+                      prev.map((it) => (it.sku === updated.sku ? updated : it))
+                    );
+                    setNotice(`Demo: updated ${updated.sku}.`);
+                  }}
+                  onEdit={() =>
+                    setNotice('Demo preview: sign in to edit and save your own listings permanently.')
+                  }
+                  onDelete={(sku) => {
+                    setDemoItems((prev) => prev.filter((it) => it.sku !== sku));
+                    setNotice(`Demo: removed ${sku} from preview.`);
+                  }}
+                />
+              )}
+            </div>
+          </CardSection>
+        </div>
       ) : (
         <>
           {error && <ErrorAlert error={error} />}
@@ -589,10 +816,22 @@ export const EbaySellerTool: React.FC = () => {
                 </p>
               ) : filteredItems.length === 0 ? (
                 <CardSection title="No Listings Yet" gradient="from-sky-400 to-indigo-500">
-                  <p className="text-sm" style={{ color: 'var(--muted)' }}>
-                    Upload photos in <strong>AI Photo Intake</strong>, import an existing{' '}
-                    <code>items_catalog.json</code>, or click <strong>+ New Listing</strong>.
-                  </p>
+                  <div className="space-y-3">
+                    <p className="text-sm" style={{ color: 'var(--muted)' }}>
+                      Upload photos in <strong>AI Photo Intake</strong>, import an existing{' '}
+                      <code>items_catalog.json</code>, or click <strong>+ New Listing</strong>.
+                    </p>
+                    {items.length === 0 && (
+                      <button
+                        type="button"
+                        disabled={loadingExamples}
+                        onClick={handleLoadExamples}
+                        className="btn-primary px-4 py-2 text-xs font-semibold"
+                      >
+                        {loadingExamples ? 'Loading Examples…' : 'Load 3 Example Listings'}
+                      </button>
+                    )}
+                  </div>
                 </CardSection>
               ) : viewMode === 'cards' ? (
                 <div

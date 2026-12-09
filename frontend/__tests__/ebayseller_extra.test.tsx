@@ -16,13 +16,15 @@ import EbayAgentGuide from '@/components/tools/ebay/EbayAgentGuide';
 import * as apiClient from '@/lib/api/client';
 import type { EbayItem, EbaySellerSettings, TempImage } from '@/lib/types/ebay';
 
+let mockIsAuthenticated = true;
+
 vi.mock('@/components/auth/AuthContext', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/components/auth/AuthContext')>();
   return {
     ...actual,
     useAuth: () => ({
-      user: { id: 'u1', email: 'seller@example.com' },
-      isAuthenticated: true,
+      user: mockIsAuthenticated ? { id: 'u1', email: 'seller@example.com' } : null,
+      isAuthenticated: mockIsAuthenticated,
       isLoading: false,
       login: vi.fn(),
       register: vi.fn(),
@@ -127,6 +129,7 @@ const tempImg: TempImage = {
 describe('eBay Seller comprehensive component & branch coverage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockIsAuthenticated = true;
     vi.mocked(apiClient.listEbayItems).mockResolvedValue({
       items: [baseItem],
       issues: [],
@@ -495,6 +498,7 @@ describe('eBay Seller comprehensive component & branch coverage', () => {
 describe('eBay Seller remaining error & edge branches (>95% coverage)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockIsAuthenticated = true;
   });
 
   it('covers EbaySellerTool load/export/import/publish errors', async () => {
@@ -690,5 +694,81 @@ describe('eBay Seller remaining error & edge branches (>95% coverage)', () => {
     await waitFor(() =>
       expect(onUpdateGridShipping).toHaveBeenCalledWith(expect.any(Object), 'DE_DeutschePostBrief', 1.8)
     );
+  });
+
+  it('shows interactive demo preview when unauthenticated and allows loading examples when empty', async () => {
+    mockIsAuthenticated = false;
+    render(
+      <TestWrapper>
+        <EbaySellerTool />
+      </TestWrapper>
+    );
+
+    expect(screen.getByText('Interactive Example Preview (Demo)')).toBeInTheDocument();
+    expect(screen.getByTestId('preview-card-DEMO-MTB-DROPPER')).toBeInTheDocument();
+    expect(screen.getByTestId('preview-card-DEMO-HEADPHONES-ANC')).toBeInTheDocument();
+    expect(screen.getByTestId('preview-card-DEMO-BIKE-PICKUP')).toBeInTheDocument();
+
+    // Update shipping in Demo Cards view, reset default, Edit, Delete, Reset Demo
+    fireEvent.click(screen.getByLabelText('Shipping option for DEMO-MTB-DROPPER'));
+    fireEvent.click(screen.getByRole('menuitem', { name: /Hermes S/i }));
+    await waitFor(() => expect(screen.getByText(/Demo: updated shipping for DEMO-MTB-DROPPER/i)).toBeInTheDocument());
+
+    fireEvent.click(screen.getByLabelText('Shipping option for DEMO-MTB-DROPPER'));
+    fireEvent.click(screen.getByRole('menuitem', { name: /Reset to user default/i }));
+    await waitFor(() => expect(screen.getByText(/Demo: reset shipping for DEMO-MTB-DROPPER/i)).toBeInTheDocument());
+
+    const editBtnsCards = screen.getAllByRole('button', { name: /Edit & Preview/i });
+    fireEvent.click(editBtnsCards[0]);
+    expect(screen.getByText(/Demo preview: sign in/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByLabelText('Delete DEMO-MTB-DROPPER'));
+    expect(screen.getByText(/Demo: removed DEMO-MTB-DROPPER/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Reset Demo/i }));
+    expect(screen.getByTestId('preview-card-DEMO-MTB-DROPPER')).toBeInTheDocument();
+
+    // Switch demo to Compact Grid and exercise Edit, Delete, ShippingPicker, Reset Demo
+    fireEvent.click(screen.getByRole('button', { name: /^Compact Grid$/i }));
+    expect(screen.getByTestId('grid-card-DEMO-MTB-DROPPER')).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText('Shipping option for DEMO-MTB-DROPPER'));
+    fireEvent.click(screen.getByRole('menuitem', { name: /Hermes S/i }));
+    await waitFor(() => expect(screen.getByText(/Demo: updated shipping for DEMO-MTB-DROPPER/i)).toBeInTheDocument());
+    fireEvent.click(screen.getAllByRole('button', { name: /^Edit$/i })[0]);
+    fireEvent.click(screen.getByLabelText('Delete DEMO-HEADPHONES-ANC'));
+    fireEvent.click(screen.getByRole('button', { name: /Reset Demo/i }));
+
+    // Switch demo to Table and exercise Save, Edit, Remove, and back to Preview Cards
+    fireEvent.click(screen.getByRole('button', { name: /^Table$/i }));
+    expect(screen.getByText('DEMO-MTB-DROPPER')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Price for DEMO-MTB-DROPPER'), { target: { value: '79' } });
+    fireEvent.click(screen.getByRole('button', { name: /^Save$/i }));
+    await waitFor(() => expect(screen.getByText(/Demo: updated DEMO-MTB-DROPPER/i)).toBeInTheDocument());
+    fireEvent.click(screen.getAllByRole('button', { name: /^Edit$/i })[0]);
+    fireEvent.click(screen.getByLabelText('Remove DEMO-MTB-DROPPER'));
+    fireEvent.click(screen.getByRole('button', { name: /^Preview Cards$/i }));
+
+    // Authenticated empty catalog -> Load 3 Example Listings (error path + success path)
+    mockIsAuthenticated = true;
+    vi.mocked(apiClient.listEbayItems).mockResolvedValue({
+      items: [],
+      issues: [],
+      rules: {},
+    });
+    vi.mocked(apiClient.createEbayItem)
+      .mockRejectedValueOnce(new Error('DB down'))
+      .mockResolvedValue({ item: baseItem });
+
+    render(
+      <TestWrapper>
+        <EbaySellerTool />
+      </TestWrapper>
+    );
+
+    await waitFor(() => expect(screen.getByText('No Listings Yet')).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: /Load 3 Example Listings/i }));
+    await waitFor(() => expect(screen.getByText(/DB down/i)).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole('button', { name: /Load 3 Example Listings/i }));
+    await waitFor(() => expect(apiClient.createEbayItem).toHaveBeenCalledTimes(4));
   });
 });
