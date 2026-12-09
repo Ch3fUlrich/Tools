@@ -28,6 +28,7 @@ export const en = {
     timeline: 'Timeline',
     training: 'Training',
     elterngeld: 'Elterngeld',
+    ebaySeller: 'eBay',
   },
 
   tools: {
@@ -64,6 +65,11 @@ export const en = {
         'Decide whether declaring a higher profit — and paying more income tax — pays for itself through higher Elterngeld.',
       shortDescription:
         'Weigh a higher declared profit and its income tax against the higher German Elterngeld it buys.',
+    },
+    ebaySeller: {
+      title: 'eBay Seller Studio',
+      description:
+        'Detect items from photos with AI, preview listing cards, validate against eBay rules, export Seller Hub CSVs, or publish via API.',
     },
   },
 
@@ -278,6 +284,7 @@ export const de: Translated<typeof en> = {
     timeline: 'Zeitstrahl',
     training: 'Training',
     elterngeld: 'Elterngeld',
+    ebaySeller: 'eBay',
   },
 
   tools: {
@@ -315,6 +322,11 @@ export const de: Translated<typeof en> = {
         'Lohnt es sich, einen höheren Gewinn auszuweisen und mehr Einkommensteuer zu zahlen, um mehr Elterngeld zu bekommen?',
       shortDescription:
         'Vergleicht einen höheren ausgewiesenen Gewinn und dessen Steuer mit dem dadurch höheren Elterngeld.',
+    },
+    ebaySeller: {
+      title: 'eBay-Verkaufsstudio',
+      description:
+        'Artikel per KI aus Fotos erkennen, als Vorschaukarten prüfen, nach eBay-Regeln validieren, Seller-Hub-CSV exportieren oder per API veröffentlichen.',
     },
   },
 

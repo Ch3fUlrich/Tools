@@ -7,16 +7,17 @@ Follow these instructions precisely — they represent the team's agreed convent
 
 ## Project Overview
 
-A monorepo containing a **Next.js frontend** and a **Rust/Axum backend** serving seven tools:
+A monorepo containing a **Next.js frontend** and a **Rust/Axum backend** serving eight tools:
 Fat Loss Calculator, Dice Roller, Blood Level Calculator, N26 Transaction Analyzer, Timeline
-Builder, Training Tracker and Elterngeld Optimizer. The frontend is statically exported and
-talks to the backend REST API, falling back to `lib/local/` when it is unreachable.
+Builder, Training Tracker, Elterngeld Optimizer, and eBay Seller Studio. The frontend is
+statically exported and talks to the backend REST API, falling back to `lib/local/` when
+appropriate.
 
 Available in English and German (`lib/i18n`, hand-rolled, switched from the header).
 
 **Two tools are deliberately backend-free.** The Elterngeld Optimizer and the offline path of
 the Blood Level Calculator handle tax and health data, so they compute in the browser and have
-no endpoint. Do not add one.
+no endpoint. Do not add one. (Logged-in users can optionally save Elterngeld scenario JSON.)
 
 ---
 
@@ -34,22 +35,25 @@ no endpoint. Do not add one.
 │   │       ├── n26/
 │   │       ├── timeline/
 │   │       ├── training/
-│   │       └── elterngeld/
+│   │       ├── elterngeld/
+│   │       └── ebay-seller/
 │   ├── components/
 │   │   ├── auth/          # Auth context, forms, guards
 │   │   ├── charts/        # Recharts wrappers (LineChart, Boxplot, Histogram)
 │   │   ├── icons/         # SVG icon components
 │   │   ├── layout/        # Header, UserControls
-│   │   ├── tools/         # One component per tool + ToolPage wrapper
+│   │   ├── tools/         # One component per tool + ebay/ & elterngeld/ & training/ & ToolPage
 │   │   └── ui/            # Reusable primitives (Button, Card, CardSection, ErrorAlert, …)
 │   ├── lib/
-│   │   ├── api/client.ts  # All backend API calls — single source of truth
+│   │   ├── api/           # client.ts (single source of truth) + ebay.ts (re-exported by client.ts)
 │   │   ├── animations.ts  # Reusable Tailwind animation class strings
+│   │   ├── ebayOptions.ts # Fallback shipping/options matching backend/src/tools/ebay/options.rs
+│   │   ├── sanitizeHtml.ts# Strict allowlist HTML sanitizer for eBay descriptions
 │   │   ├── theme.ts       # Theme persistence (localStorage + system preference)
 │   │   ├── i18n/          # Language helpers + EN/DE catalogues (key-checked at build time)
 │   │   ├── local/         # Browser-side computation; mirrors backend/src/tools/
 │   │   ├── test-utils.tsx # TestWrapper for rendering with providers
-│   │   └── types/dice.ts  # Shared TypeScript types
+│   │   └── types/         # Shared TypeScript types (dice.ts, ebay.ts)
 │   ├── __mocks__/         # next/font stub — a build-time transform Vitest cannot run
 │   ├── __tests__/         # All Vitest test files
 │   ├── app/globals.css    # CSS custom properties, Tailwind @layer, component classes
@@ -57,16 +61,19 @@ no endpoint. Do not add one.
 ├── backend/               # Rust workspace (Axum 0.7, SQLx, Redis)
 │   ├── src/
 │   │   ├── api/           # HTTP handlers (one file per tool)
-│   │   ├── tools/         # Business logic (one file per tool)
-│   │   ├── middleware/    # Session middleware
+│   │   ├── tools/         # Business logic (one file per tool + ebay/ module)
+│   │   ├── middleware/    # Session middleware (sid cookie OR Bearer tools_pat_ PAT)
 │   │   └── main.rs / lib.rs / app.rs
 │   ├── migrations/        # SQL migrations (date-prefixed)
-│   └── tests/             # Rust integration tests
+│   └── tests/             # Rust integration tests (incl. ebay_seller_tests.rs)
+├── .claude/               # Project skills (test-and-lint.md, ebay-seller/SKILL.md) & /new-tool
 ├── .github/workflows/     # CI/CD (frontend.yml, backend.yml, ci.yml, …)
+├── docs/                  # ARCHITECTURE.md, DEVELOPMENT.md, DOCKER.md, EBAY_SELLER.md, AI_ASSISTANT.md
 ├── scripts/generate-csp.mjs  # Build-time CSP (postbuild); hashes Next's inline scripts
 ├── .mcp.json              # Project-scoped MCP servers — see the MCP section below
 ├── SECURITY.md            # Reporting policy, controls in place, known gaps
-├── docker-compose.yml     # Full-stack dev environment
+├── docker-compose.yml     # Full-stack dev environment (supports BACKEND_HOST_PORT override)
+├── AGENTS.md / .agents/AGENTS.md  # Synchronized agent instructions
 └── CLAUDE.md              # This file
 ```
 
@@ -379,8 +386,9 @@ Codecov token is optional — `fail_ci_if_error: false` is set so missing token 
 - **Do not** skip commitlint hooks (`--no-verify`) — fix the commit message instead
 - **Do not** add an external `@import` / `<link>` for fonts or scripts — it breaks the strict CSP and leaks visitor IPs; self-host via `next/font`
 - **Do not** hand-edit `docker/security-headers.generated.conf` — it is rebuilt by `scripts/generate-csp.mjs` on every `next build`
-- **Do not** assume a Tailwind utility works — Tailwind v4 does not emit many of them here (`max-w-*`, `p-6`, `text-lg`, `absolute`, `right-20` are all missing). Verify against the built CSS or use an inline style
+- **Do not** assume a Tailwind utility works — Tailwind v4 does not emit many of them here (`max-w-*`, `p-6`, `text-lg`, `w-12`, `fixed`, `inset-0`, `gap-2` may be missing). Always pair layout/sizing/modal classes with inline styles and portaled modals (`ReactDOM.createPortal(..., document.body)`) because `ToolPage` uses `transform` animations that trap `position: fixed`
 - **Do not** set `width: max-content` on a page-level container — it makes every wide child widen the whole page (see `.site-container` in `globals.css`)
+- **Do not** hardcode constrained eBay shipping tariffs/options in UI components — fetch the single-source-of-truth catalogue from `GET /api/tools/ebay/options` (`backend/src/tools/ebay/options.rs`)
 
 ---
 
@@ -400,10 +408,16 @@ Codecov token is optional — `fail_ci_if_error: false` is set so missing token 
 | `frontend/vitest.setup.ts` | Global test setup — mocks fetch, storage, ResizeObserver |
 | `frontend/lib/local/germanTax.ts` | § 32a EStG tariff, SolZ, Kirchensteuer, § 32b Progressionsvorbehalt |
 | `frontend/lib/local/elterngeld.ts` | BEEG Elterngeld model + scenario comparison (browser-only, no API) |
+| `frontend/lib/ebayOptions.ts` | Fallback eBay shipping/options catalogue mirroring Rust `options.rs` |
+| `frontend/lib/sanitizeHtml.ts` | Allowlist HTML sanitizer for eBay descriptions |
 | `scripts/generate-csp.mjs` | Build-time CSP: hashes Next's inline scripts, runs as `postbuild` |
 | `backend/src/lib.rs` | Backend module tree root |
 | `backend/src/api/mod.rs` | Register all API modules here |
 | `backend/src/tools/mod.rs` | Register all tool logic modules here |
+| `backend/src/tools/ebay/options.rs` | Canonical eBay shipping tariffs & constrained options (`GET /api/tools/ebay/options`) |
+| `docs/EBAY_SELLER.md` | eBay Seller Studio usage & REST API guide |
+| `.claude/skills/ebay-seller/SKILL.md` | Agent skill for operating eBay Seller Studio via PAT + API |
+| `.claude/skills/test-and-lint.md` | Mandatory pre-push test/lint/Docker verification checklist |
 | `research.md` | Architecture decisions and background research |
 
 ---
@@ -831,6 +845,8 @@ Pick a gradient that isn't already used by an existing tool:
 | Dice Roller | `from-violet-400 to-pink-500` / `#a78bfa→#ec4899` | 🎲 |
 | Blood Level | `from-red-400 to-pink-700` / `#f87171→#db2777` | 🧪 |
 | Elterngeld Optimizer | `from-amber-400 to-orange-500` / `#fbbf24→#f97316` | 🍼 |
-| **Available** | `from-cyan-400 to-teal-500` | 🧭 |
+| Training Tracker | `from-emerald-500 to-teal-600` | 💪 |
+| Timeline Builder | `from-cyan-400 to-teal-500` | 🧭 |
+| eBay Seller Studio | `from-amber-500 to-orange-600` | 🏷️ |
 | **Available** | `from-fuchsia-500 to-purple-600` | 🔮 |
 | **Available** | `from-sky-400 to-indigo-500` | 📡 |

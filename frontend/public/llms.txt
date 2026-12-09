@@ -14,6 +14,7 @@
 - [N26 Transaction Analyzer](https://ch3fulrich.github.io/Tools/tools/n26): Analyze exported N26 bank CSV transactions locally
 - [Timeline Editor](https://ch3fulrich.github.io/Tools/tools/timeline): Build and export interactive timelines
 - [Training Planner](https://ch3fulrich.github.io/Tools/tools/training): Plan workouts and training schedules
+- [eBay Seller Studio](https://ch3fulrich.github.io/Tools/tools/ebay-seller): Detect items from photos with AI, preview listing cards, validate against eBay rules, export Seller Hub CSVs, or publish via eBay Sell Inventory API
 
 ## Source
 

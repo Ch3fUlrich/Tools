@@ -12,6 +12,8 @@ Three complementary layers help Claude work faster and more accurately in this c
 |---|---|---|
 | **CLAUDE.md** (project instructions) | `/CLAUDE.md` | Loaded automatically at session start — rules, patterns, file locations |
 | **`tools-repo` skill** | Claude config dir | Compact quick-reference loaded into context on demand |
+| **`test-and-lint` skill** | `.claude/skills/test-and-lint.md` | Full local verification checklist (lint, vitest, build, Docker Rust tests) |
+| **`ebay-seller` skill** | `.claude/skills/ebay-seller/SKILL.md` | Remote & local AI agent workflow for eBay Seller Studio (`/options`, PATs, multi-photo, CSV/publish) |
 | **`/new-tool` slash command** | `.claude/commands/new-tool.md` | Step-by-step scaffold for adding a new tool |
 
 ---
@@ -161,6 +163,9 @@ These are the most frequent mistakes — the instructions and skill both guard a
 | Duplicating error/section markup | Use `<ErrorAlert>` and `<CardSection>` |
 | Forgetting Header.tsx when adding a tool | Update both desktop nav AND mobile dropdown |
 | Using `gray-*` not `slate-*` | Use `slate-*` throughout |
+| `position: fixed` modal renders off-screen inside `ToolPage` | Render full-screen modals with `ReactDOM.createPortal(..., document.body)` + explicit inline `style={{ position: 'fixed', inset: 0, zIndex: 9999 }}` + Escape listener (Tailwind v4 `@tailwind` utilities aren't all emitted and `ToolPage` uses `transform` animation) |
+| `<img />` in table cells renders full-size | Provide explicit HTML `width`/`height` AND inline `style={{ width, height, objectFit }}` |
+| Duplicate options/tariffs hardcoded in UI | Read constrained options/shipping tariffs from `backend/src/tools/ebay/options.rs` via `GET /api/tools/ebay/options` |
 
 ---
 

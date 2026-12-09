@@ -7,7 +7,17 @@ Follow these instructions precisely — they represent the team's agreed convent
 
 ## Project Overview
 
-A monorepo containing a **Next.js frontend** and a **Rust/Axum backend** that serves several utility tools (Fat Loss Calculator, Dice Roller, Blood Level Calculator, N26 Transaction Analyzer). The frontend is statically exported and talks to the backend REST API.
+A monorepo containing a **Next.js frontend** and a **Rust/Axum backend** serving eight tools:
+Fat Loss Calculator, Dice Roller, Blood Level Calculator, N26 Transaction Analyzer, Timeline
+Builder, Training Tracker, Elterngeld Optimizer, and eBay Seller Studio. The frontend is
+statically exported and talks to the backend REST API, falling back to `lib/local/` when
+appropriate.
+
+Available in English and German (`lib/i18n`, hand-rolled, switched from the header).
+
+**Two tools are deliberately backend-free.** The Elterngeld Optimizer and the offline path of
+the Blood Level Calculator handle tax and health data, so they compute in the browser and have
+no endpoint. Do not add one. (Logged-in users can optionally save Elterngeld scenario JSON.)
 
 ---
 
@@ -22,35 +32,127 @@ A monorepo containing a **Next.js frontend** and a **Rust/Axum backend** that se
 │   │       ├── dice/
 │   │       ├── fat-loss/
 │   │       ├── bloodlevel/
-│   │       └── n26/
+│   │       ├── n26/
+│   │       ├── timeline/
+│   │       ├── training/
+│   │       ├── elterngeld/
+│   │       └── ebay-seller/
 │   ├── components/
 │   │   ├── auth/          # Auth context, forms, guards
 │   │   ├── charts/        # Recharts wrappers (LineChart, Boxplot, Histogram)
 │   │   ├── icons/         # SVG icon components
 │   │   ├── layout/        # Header, UserControls
-│   │   ├── tools/         # One component per tool + ToolPage wrapper
+│   │   ├── tools/         # One component per tool + ebay/ & elterngeld/ & training/ & ToolPage
 │   │   └── ui/            # Reusable primitives (Button, Card, CardSection, ErrorAlert, …)
 │   ├── lib/
-│   │   ├── api/client.ts  # All backend API calls — single source of truth
+│   │   ├── api/           # client.ts (single source of truth) + ebay.ts (re-exported by client.ts)
 │   │   ├── animations.ts  # Reusable Tailwind animation class strings
+│   │   ├── ebayOptions.ts # Fallback shipping/options matching backend/src/tools/ebay/options.rs
+│   │   ├── sanitizeHtml.ts# Strict allowlist HTML sanitizer for eBay descriptions
 │   │   ├── theme.ts       # Theme persistence (localStorage + system preference)
+│   │   ├── i18n/          # Language helpers + EN/DE catalogues (key-checked at build time)
+│   │   ├── local/         # Browser-side computation; mirrors backend/src/tools/
 │   │   ├── test-utils.tsx # TestWrapper for rendering with providers
-│   │   └── types/dice.ts  # Shared TypeScript types
+│   │   └── types/         # Shared TypeScript types (dice.ts, ebay.ts)
+│   ├── __mocks__/         # next/font stub — a build-time transform Vitest cannot run
 │   ├── __tests__/         # All Vitest test files
 │   ├── app/globals.css    # CSS custom properties, Tailwind @layer, component classes
 │   └── vitest.setup.ts    # Global test setup (mocks, localStorage, fetch)
 ├── backend/               # Rust workspace (Axum 0.7, SQLx, Redis)
 │   ├── src/
 │   │   ├── api/           # HTTP handlers (one file per tool)
-│   │   ├── tools/         # Business logic (one file per tool)
-│   │   ├── middleware/    # Session middleware
+│   │   ├── tools/         # Business logic (one file per tool + ebay/ module)
+│   │   ├── middleware/    # Session middleware (sid cookie OR Bearer tools_pat_ PAT)
 │   │   └── main.rs / lib.rs / app.rs
 │   ├── migrations/        # SQL migrations (date-prefixed)
-│   └── tests/             # Rust integration tests
+│   └── tests/             # Rust integration tests (incl. ebay_seller_tests.rs)
+├── .claude/               # Project skills (test-and-lint.md, ebay-seller/SKILL.md) & /new-tool
 ├── .github/workflows/     # CI/CD (frontend.yml, backend.yml, ci.yml, …)
-├── docker-compose.yml     # Full-stack dev environment
+├── docs/                  # ARCHITECTURE.md, DEVELOPMENT.md, DOCKER.md, EBAY_SELLER.md, AI_ASSISTANT.md
+├── scripts/generate-csp.mjs  # Build-time CSP (postbuild); hashes Next's inline scripts
+├── .mcp.json              # Project-scoped MCP servers — see the MCP section below
+├── SECURITY.md            # Reporting policy, controls in place, known gaps
+├── docker-compose.yml     # Full-stack dev environment (supports BACKEND_HOST_PORT override)
+├── AGENTS.md / .agents/AGENTS.md  # Synchronized agent instructions
 └── CLAUDE.md              # This file
 ```
+
+---
+
+## MCP Servers — read this before concluding a server is "missing"
+
+Adapted from `../agent-skills/CLAUDE.md`, which is the authoritative source. Every failure
+mode below is **silent**: nothing errors, you just get the wrong answer or no tool at all.
+
+### Scope precedence — the trap
+
+A same-named server in `~/.claude.json` (**user scope**) silently **overrides** this repo's
+`.mcp.json` (project scope). The bridge still answers — about the wrong graph.
+
+| Server | Correct scope | Why |
+|---|---|---|
+| `omnigraph` | **project** (`.mcp.json`), one per repo | A bridge serves exactly one graph, fixed by `OMNIGRAPH_GRAPH_ID`; no tool takes a graph argument. A user-scope entry pinned to `memory` hides every repo's graph. |
+| `graphify` | **user** (`~/.claude.json`), exactly one | It is cwd-relative, so a single definition serves whichever repo you launch from. It takes no per-repo entry, so nothing can shadow it — do not "fix" it out of user scope. |
+| `serena`, `context7` | user | Not graph-scoped. |
+
+Guard — `omnigraph` must **not** appear in the output:
+
+```bash
+python -c "import json,pathlib;print(sorted((json.loads((pathlib.Path.home()/'.claude.json').read_text()).get('mcpServers') or {})))"
+```
+
+### Two servers — the other trap
+
+There are **two** omnigraph servers holding **different graphs** behind **different tokens**:
+
+| | URL | Notes |
+|---|---|---|
+| Local dev stack | `http://localhost:8080` | Docker container `omnigraph-server`. Token is the one in `agent-skills/infra/mcp-servers/.env.shared`. |
+| Central | `https://omnigraph.ohje.ooguy.com` | The one the user means by "the remote". Takes a **different** token, not present on every workstation. |
+
+Every API call answers about whichever you are pointed at, and says nothing about which
+that is. So **a 404 from the wrong server is indistinguishable from a graph that does not
+exist.** That is not hypothetical: on 2026-08-28 an agent verified against localhost three
+ways (`graphs_list`, `snapshot`, a real `load`), reported "the `tools` graph does not exist
+on the remote", and was wrong — it had never looked at the remote.
+
+`OMNIGRAPH_BASE_URL` is therefore **required** in `.mcp.json`, with no `:-` default. Unset
+fails the bridge loudly rather than quietly answering about localhost.
+
+Before stating anything about what a graph contains or whether it exists:
+
+```bash
+bash scripts/omnigraph-preflight.sh
+```
+
+It prints the server, names it LOCAL or CENTRAL, lists the graphs, and says whether this
+repo's graph is present — and on a 404 it tells you to check the other server before
+concluding anything. Say **"localhost"** or **"the central server"** in reports, never a
+bare "the remote".
+
+### Failure modes
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| Tool **absent entirely** — no prompt, no error | project server in `.mcp.json` never approved | add it to `.claude/settings.local.json` → `enabledMcpjsonServers` (a tracked `.mcp.json` cannot approve itself; `.claude/` is gitignored, so this is per-machine) |
+| Graph answers describe **another repo**, or `0 rows` | user-scope `omnigraph` shadowing this repo's | remove it from `~/.claude.json` (guard above) |
+| `missing bearer token` | `OMNIGRAPH_TOKEN` unset | export it; it is also recoverable from `~/.claude.json.bak-omnigraph-npx` |
+| `fetch failed` | omnigraph-server not running | it is a Docker container, `omnigraph-server` on `127.0.0.1:8080` — check `docker ps`, probe `curl -H "Authorization: Bearer $OMNIGRAPH_TOKEN" localhost:8080/healthz` (note: `/healthz`, **not** `/health`) |
+| `404` on every graph call | **either** you are on the wrong server **or** that graph does not exist | run `scripts/omnigraph-preflight.sh` first. Only after confirming the server is right: creating a graph is an **operator** action (`omnigraph cluster apply`); the API has no `POST /graphs`, only `GET` |
+| `invalid bearer token` / `401` | local token used against the central server (or vice versa) | the two servers take different tokens; `.env.shared` holds the **local** one |
+| Bridge fails to start, `OMNIGRAPH_BASE_URL` empty | it is required on purpose — no default | export it explicitly; see **Two servers** above |
+| Graphify MCP returns nothing | `graphify-out/graph.json` not built | `graphify update .` (the output dir is gitignored) |
+
+### Do not conclude a server is uninstalled from a `PATH` check
+
+`omnigraph` is neither a CLI nor a global npm/uv package, so `command -v`, `npm ls -g` and
+`uv tool list` all come back empty **by construction** — that proves nothing. It runs as a
+Docker container plus an `npx @modernrelay/omnigraph-mcp` bridge. Check `docker ps` and
+`~/.claude.json*` backups before saying it is absent.
+
+### MCP servers only connect at session start
+
+Editing `~/.claude.json` or `.mcp.json` mid-session has no effect. **Restart Claude Code.**
 
 ---
 
@@ -84,6 +186,16 @@ pnpm --filter frontend run dev            # local dev server (Turbopack)
 ```
 
 ### Backend
+
+> **Windows: `dlltool.exe` is required.** The pinned toolchain is
+> `x86_64-pc-windows-gnu`, whose `windows-sys` build shells out to `dlltool`. Without it
+> every `cargo build`/`test`/`clippy` dies with
+> `error calling dlltool 'dlltool.exe': program not found` and the backend can only be
+> checked in CI. Install once with
+> `winget install -e --id BrechtSanders.WinLibs.POSIX.MSVCRT`
+> (MSVCRT, not UCRT — it has to match the `gnu` target's runtime). The installer adds its
+> `mingw64/bin` to the user PATH, so **open a new shell** afterwards.
+
 ```bash
 cd backend
 cargo test                                 # unit + integration tests
@@ -252,7 +364,7 @@ Enforced by commitlint — the CI will reject non-conforming messages.
 | `automerge-dependabot.yml` | Dependabot PRs | Auto-merge + auto-approve |
 | `gh-pages.yml` | Push to main | Build and deploy static site to GitHub Pages |
 | `release.yml` | After CI succeeds on main | Semantic-release → GitHub Release (no branch push) |
-| `publish-on-ci-success.yml` | Version tags (`v*.*.*`) | Build & push Docker images to GHCR |
+| `publish-on-ci-success.yml` | GitHub Release published | Build & push Docker images to GHCR (tags made with GITHUB_TOKEN do not fire `push`) |
 | `commitlint.yml` | PRs | Validate conventional commit messages |
 
 Codecov token is optional — `fail_ci_if_error: false` is set so missing token doesn't block CI.
@@ -272,6 +384,11 @@ Codecov token is optional — `fail_ci_if_error: false` is set so missing token 
 - **Do not** forget to commit `Cargo.lock` after changing backend dependencies — CI uses `--locked`
 - **Do not** commit generated files: `*.log`, `backend-deps.txt`, `backend-metadata.json`
 - **Do not** skip commitlint hooks (`--no-verify`) — fix the commit message instead
+- **Do not** add an external `@import` / `<link>` for fonts or scripts — it breaks the strict CSP and leaks visitor IPs; self-host via `next/font`
+- **Do not** hand-edit `docker/security-headers.generated.conf` — it is rebuilt by `scripts/generate-csp.mjs` on every `next build`
+- **Do not** assume a Tailwind utility works — Tailwind v4 does not emit many of them here (`max-w-*`, `p-6`, `text-lg`, `w-12`, `fixed`, `inset-0`, `gap-2` may be missing). Always pair layout/sizing/modal classes with inline styles and portaled modals (`ReactDOM.createPortal(..., document.body)`) because `ToolPage` uses `transform` animations that trap `position: fixed`
+- **Do not** set `width: max-content` on a page-level container — it makes every wide child widen the whole page (see `.site-container` in `globals.css`)
+- **Do not** hardcode constrained eBay shipping tariffs/options in UI components — fetch the single-source-of-truth catalogue from `GET /api/tools/ebay/options` (`backend/src/tools/ebay/options.rs`)
 
 ---
 
@@ -289,9 +406,18 @@ Codecov token is optional — `fail_ci_if_error: false` is set so missing token 
 | `frontend/components/ui/Button.tsx` | Typed button with variants |
 | `frontend/lib/animations.ts` | Reusable Tailwind animation class strings |
 | `frontend/vitest.setup.ts` | Global test setup — mocks fetch, storage, ResizeObserver |
+| `frontend/lib/local/germanTax.ts` | § 32a EStG tariff, SolZ, Kirchensteuer, § 32b Progressionsvorbehalt |
+| `frontend/lib/local/elterngeld.ts` | BEEG Elterngeld model + scenario comparison (browser-only, no API) |
+| `frontend/lib/ebayOptions.ts` | Fallback eBay shipping/options catalogue mirroring Rust `options.rs` |
+| `frontend/lib/sanitizeHtml.ts` | Allowlist HTML sanitizer for eBay descriptions |
+| `scripts/generate-csp.mjs` | Build-time CSP: hashes Next's inline scripts, runs as `postbuild` |
 | `backend/src/lib.rs` | Backend module tree root |
 | `backend/src/api/mod.rs` | Register all API modules here |
 | `backend/src/tools/mod.rs` | Register all tool logic modules here |
+| `backend/src/tools/ebay/options.rs` | Canonical eBay shipping tariffs & constrained options (`GET /api/tools/ebay/options`) |
+| `docs/EBAY_SELLER.md` | eBay Seller Studio usage & REST API guide |
+| `.claude/skills/ebay-seller/SKILL.md` | Agent skill for operating eBay Seller Studio via PAT + API |
+| `.claude/skills/test-and-lint.md` | Mandatory pre-push test/lint/Docker verification checklist |
 | `research.md` | Architecture decisions and background research |
 
 ---
@@ -718,7 +844,9 @@ Pick a gradient that isn't already used by an existing tool:
 | N26 Analyzer | `from-blue-400 to-blue-700` / `#60a5fa→#0284c7` | 🏦 |
 | Dice Roller | `from-violet-400 to-pink-500` / `#a78bfa→#ec4899` | 🎲 |
 | Blood Level | `from-red-400 to-pink-700` / `#f87171→#db2777` | 🧪 |
-| **Available** | `from-amber-400 to-orange-500` | 🌡️ |
-| **Available** | `from-cyan-400 to-teal-500` | 🧭 |
+| Elterngeld Optimizer | `from-amber-400 to-orange-500` / `#fbbf24→#f97316` | 🍼 |
+| Training Tracker | `from-emerald-500 to-teal-600` | 💪 |
+| Timeline Builder | `from-cyan-400 to-teal-500` | 🧭 |
+| eBay Seller Studio | `from-amber-500 to-orange-600` | 🏷️ |
 | **Available** | `from-fuchsia-500 to-purple-600` | 🔮 |
 | **Available** | `from-sky-400 to-indigo-500` | 📡 |

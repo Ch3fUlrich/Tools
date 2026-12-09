@@ -110,12 +110,15 @@ function buildPolicy(hashes, { frameAncestors }) {
   const origin = apiOrigin();
   if (origin) connect.push(origin);
 
+  const imgSrc = ["'self'", 'data:', 'blob:', 'https:'];
+  if (origin && !imgSrc.includes(origin)) imgSrc.push(origin);
+
   const directives = [
     `default-src 'self'`,
     `script-src 'self' ${hashes.join(' ')}`.trim(),
     // Tailwind and the tool components set inline style attributes.
     `style-src 'self' 'unsafe-inline'`,
-    `img-src 'self' data:`,
+    `img-src ${imgSrc.join(' ')}`,
     `font-src 'self'`,
     `connect-src ${connect.join(' ')}`,
     `frame-src 'self'`,

@@ -83,6 +83,15 @@ export default function Home() {
       emoji: '🍼',
       animationDelay: '600ms',
     },
+    {
+      title: t('tools.ebaySeller.title'),
+      href: '/tools/ebay-seller',
+      description: t('tools.ebaySeller.description'),
+      gradient: 'linear-gradient(135deg, #38bdf8 0%, #6366f1 100%)',
+      glowColor: 'rgba(56,189,248,0.25)',
+      emoji: '🏷️',
+      animationDelay: '700ms',
+    },
   ];
 
   const filtered = tools.filter(t =>

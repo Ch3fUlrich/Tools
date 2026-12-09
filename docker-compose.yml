@@ -8,10 +8,14 @@ services:
     container_name: tools-backend
     restart: unless-stopped
     ports:
-      - "127.0.0.1:3001:3001"
+      - "127.0.0.1:${BACKEND_HOST_PORT:-3001}:3001"
     environment:
       - RUST_LOG=info
-      - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-http://localhost:3000,http://frontend:3000}
+      - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-http://localhost:3000,http://localhost:8080,http://frontend:3000}
+      - EBAY_ENCRYPTION_KEY=${EBAY_ENCRYPTION_KEY:-}
+      - PUBLIC_BASE_URL=${PUBLIC_BASE_URL:-http://localhost:3001}
+      - EBAY_CLIENT_ID=${EBAY_CLIENT_ID:-}
+      - EBAY_CLIENT_SECRET=${EBAY_CLIENT_SECRET:-}
       - DATABASE_URL=${DATABASE_URL:?set DATABASE_URL in .env - refusing to start on a default}
       - REDIS_URL=${REDIS_URL:-redis://redis:6379}
       - FRONTEND_URL=${FRONTEND_URL:-http://localhost:3000/}
