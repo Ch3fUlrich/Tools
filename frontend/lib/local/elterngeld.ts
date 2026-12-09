@@ -59,6 +59,14 @@ export const INCOME_LIMIT_ZVE = 175_000;
 
 /** § 24i SGB V / § 47 SGB V — Mutterschaftsgeld equals the Krankengeld rate. */
 export const MUTTERSCHAFTSGELD_RATE = 0.7;
+/** § 24i Abs. 2 SGB V — flat daily Mutterschaftsgeld when jobless with Krankengeld. */
+export const MUTTERSCHAFTSGELD_JOBLESS_DAILY = 13;
+/** Default health insurance contribution rate as a share of profit (14 %). */
+export const DEFAULT_HEALTH_INSURANCE_RATE = 0.14;
+/** § 10 Abs. 1 Nr. 3 Satz 1 Buchst. a EStG — 96 % of GKV contributions count as Sonderausgaben. */
+export const HEALTH_INSURANCE_SONDERAUSGABEN_RATE = 0.96;
+/** § 10 Abs. 1 Nr. 2a/2b & Nr. 3 Buchst. b EStG — 100 % for RV, PV, and Rürup-Rente. */
+export const CARE_PENSION_SONDERAUSGABEN_RATE = 1.0;
 /** Social-insurance convention: a year counts as 360 days for the Regelentgelt. */
 export const SV_DAYS_PER_YEAR = 360;
 /** § 3 Abs. 1 MuSchG — protection period before the expected date of birth. */
@@ -128,14 +136,57 @@ export interface ElterngeldProfile {
 export type ProfitDeltaKind = 'timing' | 'cash';
 
 /**
- * Mutterschaftsgeld from the statutory health insurer. A self-employed person only
- * qualifies after electing the Krankengeld entitlement under § 44 Abs. 2 SGB V,
- * which raises the contribution rate by 0.6 percentage points and binds for years —
- * hence `extraContributionTotal`.
+ * Employment / insurance situation governing Mutterschaftsgeld calculation:
+ *  - 'jobless'       : 13 €/day when Krankengeld is requested (if not allowed to work)
+ *  - 'self_employed' : 70 % of contributory income / 360 (§ 44 Abs. 2 / § 47 SGB V)
+ *  - 'employed'      : pre-Mutterschutz monthly net salary / 30 (§ 20 MuSchG)
+ */
+export type MaternityMode = 'jobless' | 'self_employed' | 'employed';
+
+/** Default self-employed occupation preset for insurance classification. */
+export type JobPreset = 'tagesmutter' | 'other';
+
+/**
+ * Insurance costs and their German tax classification:
+ *  - Betriebsausgaben (reduce profit, NOT Sonderausgaben):
+ *      Betriebshaftpflicht, Unfallversicherung
+ *  - Sonderausgaben (reduce taxable income zvE only, NOT profit):
+ *      Health insurance (96 %), gesetzliche Pflege- & Rentenversicherung (100 %),
+ *      Rürup-Rente (100 %), and other insurances (configurable partial %)
+ */
+export interface InsuranceCosts {
+  /** Health insurance rate as fraction of profit (default 0.14 = 14 %). */
+  healthInsuranceRate: number;
+  /** Rürup-Rente / Basisrente (€/yr) — 100 % Sonderausgaben. */
+  ruerupAnnual: number;
+  /** Gesetzliche Rentenversicherung (€/yr) — 100 % Sonderausgaben. */
+  pensionInsuranceAnnual: number;
+  /** Gesetzliche Pflegeversicherung (€/yr) — 100 % Sonderausgaben. */
+  careInsuranceAnnual: number;
+  /** Other private insurances (€/yr) — partially Sonderausgaben. */
+  otherInsuranceAnnual: number;
+  /** Deductible fraction (0..1) of otherInsuranceAnnual added to Sonderausgaben. */
+  otherInsuranceDeductibleRate: number;
+  /** Betriebshaftpflicht (€/yr) — Betriebsausgabe (reduces profit, NOT Sonderausgabe). */
+  businessLiabilityAnnual: number;
+  /** Unfallversicherung (€/yr) — Betriebsausgabe (reduces profit, NOT Sonderausgabe). */
+  accidentInsuranceAnnual: number;
+}
+
+/**
+ * Mutterschaftsgeld from the statutory health insurer.
  */
 export interface MaternityProfile {
-  /** Whether the Krankengeld entitlement (and thus Mutterschaftsgeld) is elected. */
+  /** Whether Krankengeld / Mutterschaftsgeld is requested/active. */
   enabled: boolean;
+  /** Employment mode for Mutterschaftsgeld (defaults to 'self_employed' if omitted). */
+  mode?: MaternityMode;
+  /**
+   * Income shortly before going into Mutterschutz:
+   *  - 'self_employed': annual contributory income overriding base-year profit when > 0
+   *  - 'employed': monthly net salary before Mutterschutz (€/mo)
+   */
+  preMutterschutzIncome?: number;
   weeksBefore: number;
   weeksAfter: number;
   /** Total extra health-insurance contributions over the binding period of the election. */
@@ -171,6 +222,8 @@ export interface HouseholdProfile {
    * permanent losses — skipping them now moves them to a later year.
    */
   futureReliefRate: number;
+  /** Optional insurance cost & Sonderausgaben/Betriebsausgaben breakdown. */
+  insuranceCosts?: InsuranceCosts;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -254,8 +307,12 @@ export function elterngeldNetto(profile: ElterngeldProfile, children = 0): Elter
   const socialRate = socialContributionRate(profile.insurance);
   const monthlySocialContributions = monthlyGross * socialRate;
 
-  // § 2e Abs. 2 BEEG — the Arbeitnehmer-Pauschbetrag only applies to § 2c income.
-  const arbeitnehmerPauschbetrag = profile.annualEmploymentGross > 0 ? ARBEITNEHMER_PAUSCHBETRAG : 0;
+  // § 2e Abs. 2 BEEG — the Arbeitnehmer-Pauschbetrag only applies to § 2c income,
+  // and cannot exceed the actual gross employment salary.
+  const arbeitnehmerPauschbetrag =
+    profile.annualEmploymentGross > 0
+      ? Math.min(ARBEITNEHMER_PAUSCHBETRAG, Math.max(0, profile.annualEmploymentGross))
+      : 0;
   const vp = vorsorgepauschale(annualBase, profile.insurance, profile.baseYear);
   const taxSimulationBase = Math.max(0, annualBase - arbeitnehmerPauschbetrag - vp);
 
@@ -402,13 +459,34 @@ export function mutterschaftsgeld(
 ): MaternityResult | null {
   if (!maternity.enabled) return null;
 
+  const mode: MaternityMode = maternity.mode ?? 'self_employed';
   const tariff = getTariff(taxYear);
-  // Contributions — and therefore the benefit — stop at the Beitragsbemessungsgrenze.
-  const contributoryIncome = Math.min(
-    Math.max(0, profile.annualProfit) + Math.max(0, profile.annualEmploymentGross),
-    tariff.bbgKrankenversicherung,
-  );
-  const dailyRate = (MUTTERSCHAFTSGELD_RATE * contributoryIncome) / SV_DAYS_PER_YEAR;
+  const preIncome = Math.max(0, maternity.preMutterschutzIncome ?? 0);
+
+  let dailyRate: number;
+  let extraContributionTotal = 0;
+
+  if (mode === 'jobless') {
+    dailyRate = MUTTERSCHAFTSGELD_JOBLESS_DAILY;
+  } else if (mode === 'employed') {
+    if (preIncome > 0) {
+      dailyRate = preIncome / 30;
+    } else {
+      dailyRate = Math.max(
+        MUTTERSCHAFTSGELD_JOBLESS_DAILY,
+        Math.max(0, profile.annualEmploymentGross) / SV_DAYS_PER_YEAR,
+      );
+    }
+  } else {
+    // 'self_employed': contributions — and therefore the benefit — stop at the BBG.
+    const rawIncome =
+      preIncome > 0
+        ? preIncome
+        : Math.max(0, profile.annualProfit) + Math.max(0, profile.annualEmploymentGross);
+    const contributoryIncome = Math.min(rawIncome, tariff.bbgKrankenversicherung);
+    dailyRate = (MUTTERSCHAFTSGELD_RATE * contributoryIncome) / SV_DAYS_PER_YEAR;
+    extraContributionTotal = Math.max(0, maternity.extraContributionTotal);
+  }
 
   const daysBefore = Math.max(0, maternity.weeksBefore) * 7;
   const daysAfter = Math.max(0, maternity.weeksAfter) * 7;
@@ -416,11 +494,12 @@ export function mutterschaftsgeld(
   const afterBirth = dailyRate * daysAfter;
 
   const monthsOffset = daysAfter / DAYS_PER_LEBENSMONAT;
-  // Only months actually drawn as Basiselterngeld can be credited against.
-  const creditableMonths = Math.min(monthsOffset, Math.max(0, profile.basisMonths));
+  // § 4 Abs. 5 Satz 2 BEEG: Mutterschutz months count as Basiselterngeld months even if
+  // the caller only entered ElterngeldPlus months.
+  const effectiveBasisMonths =
+    profile.basisMonths > 0 ? profile.basisMonths : Math.max(0, profile.plusMonths) / 2;
+  const creditableMonths = Math.min(monthsOffset, Math.max(0, effectiveBasisMonths));
   const elterngeldCredited = Math.min(basisMonthly * creditableMonths, afterBirth);
-
-  const extraContributionTotal = Math.max(0, maternity.extraContributionTotal);
 
   return {
     dailyRate,
@@ -517,6 +596,14 @@ export interface ScenarioResult {
   label: string;
   /** Declared Gewinn in the assessment year. */
   annualProfit: number;
+  /** Profit after subtracting profit-reducing business insurances (Betriebsausgaben). */
+  effectiveProfit: number;
+  /** Profit-reducing business insurances (Betriebshaftpflicht + Unfallversicherung). */
+  businessInsuranceTotal: number;
+  /** Health insurance cost based on effectiveProfit (e.g. 14 %). */
+  healthInsuranceCost: number;
+  /** Total Sonderausgaben deducted from zvE (does not reduce profit). */
+  sonderausgabenTotal: number;
   netto: ElterngeldNettoBreakdown;
   amount: ElterngeldAmount;
   /** zvE of the household in the assessment year. */
@@ -571,16 +658,47 @@ export function evaluateScenario(
   household: HouseholdProfile,
   referenceProfit: number,
 ): ScenarioResult {
-  const netto = elterngeldNetto(profile, household.children);
-  const amountRaw = elterngeldAmount(profile, netto.monthlyNetto);
+  const ic = household.insuranceCosts;
+  // Business insurances (Betriebshaftpflicht, Unfallversicherung) are Betriebsausgaben:
+  // they reduce profit, NOT Sonderausgaben.
+  const businessInsuranceTotal =
+    Math.max(0, ic?.businessLiabilityAnnual ?? 0) +
+    Math.max(0, ic?.accidentInsuranceAnnual ?? 0);
+  const effectiveProfit = Math.max(0, profile.annualProfit - businessInsuranceTotal);
+  const effectiveProfile: ElterngeldProfile = { ...profile, annualProfit: effectiveProfit };
+
+  // Health insurance cost = rate (default 14 %) of profit.
+  const healthInsuranceRate = Math.max(0, ic?.healthInsuranceRate ?? 0);
+  const healthInsuranceCost = healthInsuranceRate * effectiveProfit;
+
+  // Sonderausgaben reduce taxable income (zvE) only, never profit or Elterngeld-Netto:
+  //   - Health insurance at 96 %
+  //   - Gesetzliche Pflege- & Rentenversicherung and Rürup-Rente at 100 %
+  //   - Other private insurances at configurable deductible share
+  const otherRate = Math.min(1, Math.max(0, ic?.otherInsuranceDeductibleRate ?? 0));
+  const sonderausgabenTotal =
+    Math.max(0, household.deductionsBaseYear) +
+    HEALTH_INSURANCE_SONDERAUSGABEN_RATE * healthInsuranceCost +
+    CARE_PENSION_SONDERAUSGABEN_RATE *
+      (Math.max(0, ic?.careInsuranceAnnual ?? 0) +
+        Math.max(0, ic?.pensionInsuranceAnnual ?? 0) +
+        Math.max(0, ic?.ruerupAnnual ?? 0)) +
+    otherRate * Math.max(0, ic?.otherInsuranceAnnual ?? 0);
+
+  // Single filers never include a partner's income.
+  const partnerBase = household.filing === 'single' ? 0 : household.partnerIncomeBaseYear;
+  const partnerLeave = household.filing === 'single' ? 0 : household.partnerIncomeLeaveYear;
+
+  const netto = elterngeldNetto(effectiveProfile, household.children);
+  const amountRaw = elterngeldAmount(effectiveProfile, netto.monthlyNetto);
 
   // ── Assessment year: household tax on the declared profit ──
   const baseYearZvE = Math.max(
     0,
-    profile.annualProfit +
+    effectiveProfit +
       profile.annualEmploymentGross +
-      household.partnerIncomeBaseYear -
-      household.deductionsBaseYear,
+      partnerBase -
+      sonderausgabenTotal,
   );
   const baseTariff = getTariff(profile.baseYear);
   const baseYearTax = calculateTax(baseYearZvE, {
@@ -599,13 +717,17 @@ export function evaluateScenario(
   const leaveYearZvE = Math.max(
     0,
     household.applicantIncomeLeaveYear +
-      household.partnerIncomeLeaveYear -
+      partnerLeave -
       household.deductionsLeaveYear,
   );
   // ── Mutterschaftsgeld and its § 3 BEEG credit against the Elterngeld ──
+  // For ElterngeldPlus-only plans, basisMonthly is 0 while plusMonthly is half a Basis month;
+  // use effectiveBasisMonthly so Mutterschaftsgeld still credits properly (§ 4 Abs. 5 S. 2 BEEG).
+  const creditBasisMonthly =
+    amount.basisMonthly > 0 ? amount.basisMonthly : amount.plusMonthly * 2;
   const maternity = exceedsIncomeLimit
-    ? mutterschaftsgeld(profile, household.maternity, 0, profile.baseYear)
-    : mutterschaftsgeld(profile, household.maternity, amount.basisMonthly, profile.baseYear);
+    ? mutterschaftsgeld(effectiveProfile, household.maternity, 0, household.leaveYear)
+    : mutterschaftsgeld(effectiveProfile, household.maternity, creditBasisMonthly, household.leaveYear);
   const elterngeldAfterCredit = Math.max(0, amount.total - (maternity?.elterngeldCredited ?? 0));
   const benefitsTotal = elterngeldAfterCredit + (maternity?.total ?? 0);
 
@@ -626,7 +748,7 @@ export function evaluateScenario(
 
   const filingComparison = compareFilingStatus({
     applicantIncome: Math.max(0, household.applicantIncomeLeaveYear - household.deductionsLeaveYear),
-    partnerIncome: household.partnerIncomeLeaveYear,
+    partnerIncome: partnerLeave,
     progressionIncome: benefitsTotal,
     taxYear: household.leaveYear,
     children: household.children,
@@ -641,21 +763,24 @@ export function evaluateScenario(
   // Under a timing election the cash in the account is the same in every scenario:
   // depreciation is non-cash, so only the tax bill moves, not the money earned.
   const cashProfit =
-    household.profitDeltaKind === 'timing' ? referenceProfit : profile.annualProfit;
+    household.profitDeltaKind === 'timing'
+      ? Math.max(0, referenceProfit - businessInsuranceTotal)
+      : effectiveProfit;
 
   // Kindergeld is money the household actually receives. It has to be counted, because
   // where the Kinderfreibetrag wins the Günstigerprüfung the assessed tax already
   // includes the Kindergeld as a Hinzurechnung (§ 31 Satz 5 EStG) — charging that
   // without crediting the payment would make children look like a pure cost.
   const baseYearIncome =
-    cashProfit + profile.annualEmploymentGross + household.partnerIncomeBaseYear;
-  const baseYearNetIncome = baseYearIncome + baseYearTax.kindergeld - baseYearTax.total;
+    cashProfit + profile.annualEmploymentGross + partnerBase;
+  const baseYearNetIncome =
+    baseYearIncome + baseYearTax.kindergeld - baseYearTax.total - healthInsuranceCost;
 
   // The leave year is a full year of the household's life, not just a tax bill: the
   // partner keeps earning. Subtracting its tax without adding its income made earning
   // more in the leave year look like a loss.
   const leaveYearIncome =
-    household.applicantIncomeLeaveYear + household.partnerIncomeLeaveYear;
+    household.applicantIncomeLeaveYear + partnerLeave;
   const leaveYearNetIncome = leaveYearIncome + leaveYearTax.kindergeld - leaveYearTax.total;
 
   const baseYearSettlement = household.taxPrepaidBaseYear - baseYearTax.total;
@@ -664,6 +789,10 @@ export function evaluateScenario(
   return {
     label,
     annualProfit: profile.annualProfit,
+    effectiveProfit,
+    businessInsuranceTotal,
+    healthInsuranceCost,
+    sonderausgabenTotal,
     netto,
     amount,
     baseYearZvE,
@@ -759,15 +888,17 @@ export function sweepProfit(
   from: number,
   to: number,
   steps = 60,
+  referenceProfit?: number,
 ): SweepPoint[] {
   const lo = Math.min(from, to);
   const hi = Math.max(from, to);
   const count = Math.max(2, Math.floor(steps));
+  const ref = referenceProfit ?? lo;
   const points: SweepPoint[] = [];
 
   for (let i = 0; i < count; i += 1) {
     const annualProfit = lo + ((hi - lo) * i) / (count - 1);
-    const result = evaluateScenario('sweep', { ...profile, annualProfit }, household, lo);
+    const result = evaluateScenario('sweep', { ...profile, annualProfit }, household, ref);
     points.push({
       annualProfit,
       benefitsTotal: result.benefitsTotal,

@@ -1,4 +1,4 @@
-import type { ProfitDeltaKind } from '@/lib/local/elterngeld';
+import type { JobPreset, MaternityMode, ProfitDeltaKind } from '@/lib/local/elterngeld';
 import type { FilingStatus, TaxYear } from '@/lib/local/germanTax';
 
 /**
@@ -33,9 +33,21 @@ export interface ElterngeldSnapshot {
 
   children: string;
   maternityEnabled: boolean;
+  maternityMode: MaternityMode;
+  preMutterschutzIncome: string;
   weeksBefore: string;
   weeksAfter: string;
   extraContribution: string;
+
+  jobPreset: JobPreset;
+  healthInsuranceRate: string;
+  ruerupAnnual: string;
+  pensionInsuranceAnnual: string;
+  careInsuranceAnnual: string;
+  otherInsuranceAnnual: string;
+  otherInsuranceDeductiblePct: string;
+  businessLiabilityAnnual: string;
+  accidentInsuranceAnnual: string;
 
   basisMonths: string;
   plusMonths: string;
@@ -55,9 +67,18 @@ const TEXT_FIELDS = [
   'partnerLeave',
   'ownLeave',
   'children',
+  'preMutterschutzIncome',
   'weeksBefore',
   'weeksAfter',
   'extraContribution',
+  'healthInsuranceRate',
+  'ruerupAnnual',
+  'pensionInsuranceAnnual',
+  'careInsuranceAnnual',
+  'otherInsuranceAnnual',
+  'otherInsuranceDeductiblePct',
+  'businessLiabilityAnnual',
+  'accidentInsuranceAnnual',
   'basisMonths',
   'plusMonths',
   'duringLeave',
@@ -76,6 +97,8 @@ const BOOLEAN_FIELDS = [
 const FILING_VALUES: readonly FilingStatus[] = ['single', 'married'];
 const DELTA_VALUES: readonly ProfitDeltaKind[] = ['timing', 'cash'];
 const YEAR_VALUES: readonly TaxYear[] = [2025, 2026];
+const MATERNITY_MODE_VALUES: readonly MaternityMode[] = ['jobless', 'self_employed', 'employed'];
+const JOB_PRESET_VALUES: readonly JobPreset[] = ['tagesmutter', 'other'];
 
 /** The snapshot as it goes over the wire — a plain JSON object plus its version stamp. */
 export function toPayload(snapshot: ElterngeldSnapshot): Record<string, unknown> {
@@ -110,6 +133,12 @@ export function fromPayload(payload: unknown): Partial<ElterngeldSnapshot> {
   if (FILING_VALUES.includes(raw.filing as FilingStatus)) out.filing = raw.filing as FilingStatus;
   if (DELTA_VALUES.includes(raw.profitDeltaKind as ProfitDeltaKind)) {
     out.profitDeltaKind = raw.profitDeltaKind as ProfitDeltaKind;
+  }
+  if (MATERNITY_MODE_VALUES.includes(raw.maternityMode as MaternityMode)) {
+    out.maternityMode = raw.maternityMode as MaternityMode;
+  }
+  if (JOB_PRESET_VALUES.includes(raw.jobPreset as JobPreset)) {
+    out.jobPreset = raw.jobPreset as JobPreset;
   }
   for (const key of ['baseYear', 'leaveYear'] as const) {
     const year = typeof raw[key] === 'string' ? Number(raw[key]) : raw[key];

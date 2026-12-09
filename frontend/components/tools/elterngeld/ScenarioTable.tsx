@@ -33,6 +33,37 @@ export default function ScenarioTable({ low, high }: Props) {
   const rows: Row[] = [
     { kind: 'section', label: t('eg.secAssessment') },
     { kind: 'value', label: t('eg.rowProfit'), low: low.annualProfit, high: high.annualProfit, format: 'eur' },
+  ];
+
+  if (low.businessInsuranceTotal > 0 || high.businessInsuranceTotal > 0) {
+    rows.push({
+      kind: 'value',
+      label: t('eg.rowBusinessInsurance'),
+      low: -low.businessInsuranceTotal,
+      high: -high.businessInsuranceTotal,
+      format: 'eur',
+    });
+  }
+  if (low.healthInsuranceCost > 0 || high.healthInsuranceCost > 0) {
+    rows.push({
+      kind: 'value',
+      label: t('eg.rowHealthInsurance'),
+      low: -low.healthInsuranceCost,
+      high: -high.healthInsuranceCost,
+      format: 'eur',
+    });
+  }
+  if (low.sonderausgabenTotal > 0 || high.sonderausgabenTotal > 0) {
+    rows.push({
+      kind: 'value',
+      label: t('eg.rowSonderausgaben'),
+      low: low.sonderausgabenTotal,
+      high: high.sonderausgabenTotal,
+      format: 'eur',
+    });
+  }
+
+  rows.push(
     { kind: 'value', label: t('eg.rowNetto'), low: low.netto.monthlyNetto, high: high.netto.monthlyNetto, format: 'eur' },
     { kind: 'value', label: t('eg.rowRate'), low: low.amount.rate, high: high.amount.rate, format: 'percent' },
     { kind: 'value', label: t('eg.rowBaseTax'), low: -low.baseYearTax.total, high: -high.baseYearTax.total, format: 'eur' },
@@ -41,11 +72,13 @@ export default function ScenarioTable({ low, high }: Props) {
     { kind: 'value', label: t('eg.rowBasisMonthly'), low: low.amount.basisMonthly, high: high.amount.basisMonthly, format: 'eur' },
     { kind: 'value', label: t('eg.rowPlusMonthly'), low: low.amount.plusMonthly, high: high.amount.plusMonthly, format: 'eur' },
     { kind: 'value', label: t('eg.rowElterngeldGross'), low: low.amount.total, high: high.amount.total, format: 'eur' },
-  ];
+  );
 
   if (low.maternity || high.maternity) {
+    const m = low.maternity ?? high.maternity;
+    const maternityWeeks = m ? Math.round((m.daysBefore + m.daysAfter) / 7) : 14;
     rows.push(
-      { kind: 'value', label: t('eg.rowMaternity'), low: low.maternity?.total ?? 0, high: high.maternity?.total ?? 0, format: 'eur' },
+      { kind: 'value', label: t('eg.rowMaternity', { weeks: maternityWeeks }), low: low.maternity?.total ?? 0, high: high.maternity?.total ?? 0, format: 'eur' },
       { kind: 'value', label: t('eg.rowCredited'), low: -(low.maternity?.elterngeldCredited ?? 0), high: -(high.maternity?.elterngeldCredited ?? 0), format: 'eur' },
       { kind: 'value', label: t('eg.rowContributions'), low: -(low.maternity?.extraContributionTotal ?? 0), high: -(high.maternity?.extraContributionTotal ?? 0), format: 'eur' },
     );

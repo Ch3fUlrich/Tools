@@ -35,6 +35,8 @@ describe('ElterngeldOptimizer', () => {
     expect(scope.getByText('Net position across both years')).toBeInTheDocument();
     expect(scope.getByText('Declared profit (Gewinn)')).toBeInTheDocument();
     expect(scope.getByRole('img', { name: /net position by declared profit/i })).toBeInTheDocument();
+    expect(scope.getByText('Declared annual profit (€)')).toBeInTheDocument();
+    expect(scope.getByText('Net position across both years (€)')).toBeInTheDocument();
   });
 
   it('recommends the higher profit for the Kindertagespflege example', () => {
@@ -112,26 +114,48 @@ describe('ElterngeldOptimizer', () => {
     expect(scope.getByText(/It saves .* of leave-year tax/)).toBeInTheDocument();
   });
 
-  it('adds Mutterschaftsgeld once the Krankengeld entitlement is elected', () => {
+  it('adds Mutterschaftsgeld (13 EUR/day) in default jobless mode once Krankengeld is requested', () => {
     const scope = renderTool();
     expect(scope.queryByText(/Mutterschaftsgeld \(14 wks\)/)).not.toBeInTheDocument();
 
-    fireEvent.click(scope.getByLabelText(/Krankengeld entitlement elected/i));
+    fireEvent.click(scope.getByLabelText(/Request Krankengeld for 13 euros per day Mutterschaftsgeld/i));
 
     expect(scope.getByText(/Mutterschaftsgeld \(14 wks\)/)).toBeInTheDocument();
+    expect(scope.getAllByText(/1\.274,00\s?€/).length).toBeGreaterThanOrEqual(2);
     expect(scope.getByText(/Elterngeld credited away \(§ 3 BEEG\)/)).toBeInTheDocument();
     expect(scope.getByText(/4 · Mutterschaftsgeld and the § 3 BEEG credit/)).toBeInTheDocument();
   });
 
-  it('widens the case for the higher profit when Mutterschaftsgeld is in play', () => {
+  it('widens the case for the higher profit when self-employed Mutterschaftsgeld is in play', () => {
     const scope = renderTool();
     const before = verdictAmount(scope);
 
+    fireEvent.click(scope.getByRole('button', { name: 'Self-employed' }));
     fireEvent.click(scope.getByLabelText(/Krankengeld entitlement elected/i));
     const after = verdictAmount(scope);
 
     expect(after).not.toBe(before);
     expect(after).toContain('+');
+  });
+
+  it('distinguishes Betriebsausgaben from Sonderausgaben and hides partner fields when single', () => {
+    const scope = renderTool();
+    expect(scope.getByLabelText(/Partner income.*assessment yr/i)).toBeInTheDocument();
+    expect(scope.getByText(/File together \(Zusammenveranlagung\)/)).toBeInTheDocument();
+
+    fireEvent.click(scope.getByRole('button', { name: 'Single' }));
+    expect(scope.queryByLabelText(/Partner income.*assessment yr/i)).not.toBeInTheDocument();
+    expect(scope.queryByText(/File together \(Zusammenveranlagung\)/)).not.toBeInTheDocument();
+
+    // Health insurance cost row (14 % of profit) is shown in the table by default.
+    const table = within(scope.getAllByRole('table')[0]);
+    expect(table.getByText(/Health insurance cost/i)).toBeInTheDocument();
+
+    // Entering Betriebshaftpflicht (Betriebsausgabe) adds Business insurances row, while Rürup adds Sonderausgaben.
+    fireEvent.change(scope.getByLabelText(/Betriebshaftpflicht/i), { target: { value: '300' } });
+    fireEvent.change(scope.getByLabelText(/Rürup-Rente/i), { target: { value: '2000' } });
+    expect(table.getByText(/Business insurances \(Betriebsausgaben\)/i)).toBeInTheDocument();
+    expect(table.getByText(/Sonderausgaben \(tax deduction\)/i)).toBeInTheDocument();
   });
 
   it('warns when the income limit removes the entitlement', () => {
