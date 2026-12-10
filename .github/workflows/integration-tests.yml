@@ -42,6 +42,17 @@ jobs:
           timeout 90 bash -c 'until curl -fsS http://localhost:3001/api/health; do sleep 3; done'
           timeout 90 bash -c 'until curl -fsS http://localhost:8080/; do sleep 3; done'
 
+      # The published image calls /api/... same-origin; with API_UPSTREAM its nginx forwards
+      # that to the backend (docker-compose.prod.yml). Same image, second container.
+      - name: Smoke test the frontend's same-origin API proxy
+        run: |
+          NET=$(docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}}{{end}}' tools-backend)
+          IMG=$(docker inspect -f '{{.Config.Image}}' tools-frontend)
+          docker run -d --name tools-frontend-proxy --network "$NET" \
+            -e PORT=8080 -e API_UPSTREAM=http://tools-backend:3001 -p 127.0.0.1:8090:8080 "$IMG"
+          timeout 60 bash -c 'until curl -fsS http://localhost:8090/api/health; do sleep 3; done'
+          docker rm -f tools-frontend-proxy
+
       - name: Stop Docker stack
         if: always()
         run: docker compose down -v
