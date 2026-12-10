@@ -39,7 +39,11 @@ COPY frontend/ ./frontend/
 # Next's inline flight scripts into a Content-Security-Policy.
 COPY scripts/ ./scripts/
 
-ARG NEXT_PUBLIC_API_URL=http://localhost:3001
+# Empty = same origin: the browser calls /api/... relative to the page. That is what the
+# published GHCR image needs — behind a reverse proxy that routes /api/* to the backend, or
+# with API_UPSTREAM set so this image's nginx proxies /api/ itself (docker-compose.prod.yml).
+# A baked-in http://localhost:3001 only ever worked for a browser on the Docker host.
+ARG NEXT_PUBLIC_API_URL=
 ARG GITHUB_PAGES=false
 ARG GITHUB_REPOSITORY_NAME=Tools
 
