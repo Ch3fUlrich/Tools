@@ -1,5 +1,8 @@
 use super::{
-    options::{is_pickup_service_code, normalise_shipping_service_code},
+    options::{
+        companion_domestic_service_for_pickup, is_pickup_service_code,
+        normalise_shipping_service_code,
+    },
     validation::{is_localhost_image_url, is_universal_single_value_aspect, resolve_condition},
     CategoryRules, EbayItem, EbaySellerConfig, ListingStatus, ValidationIssue, ValidationLevel,
 };
@@ -152,6 +155,15 @@ pub fn export_csv(
         })
         .collect();
     let aspects = aspect_columns_from_maps(&prepared_aspects);
+    let any_pickup = items.iter().any(|item| {
+        let raw_ship = item
+            .shipping_service
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&config.shipping_service);
+        is_pickup_service_code(normalise_shipping_service_code(raw_ship))
+    });
     let mut headers = Vec::new();
     headers.push(action_column(config));
     if action == ACTION_REVISE {
@@ -159,6 +171,11 @@ pub fn export_csv(
     }
     for col in BASE_COLUMNS {
         headers.push((*col).to_string());
+        if any_pickup && *col == "ShippingService-1:Priority" {
+            headers.push("ShippingService-2:Option".to_string());
+            headers.push("ShippingService-2:Cost".to_string());
+            headers.push("ShippingService-2:Priority".to_string());
+        }
     }
     for aspect in &aspects {
         headers.push(format!("{ASPECT_PREFIX}{aspect}"));
@@ -193,12 +210,24 @@ pub fn export_csv(
             .unwrap_or(&config.shipping_service);
         let ship_svc = normalise_shipping_service_code(raw_ship);
         let is_pickup = is_pickup_service_code(ship_svc);
-        let dispatch_str = if is_pickup { String::new() } else { config.dispatch_days.to_string() };
-        let ship_type = if is_pickup { "NotSpecified" } else { "Flat" };
-        let ship_cost = if is_pickup {
-            0.0
+        let dispatch_str = config.dispatch_days.to_string();
+        let ship_cost = item.shipping_cost.unwrap_or(config.shipping_cost).max(0.0);
+        let (ship1_opt, ship1_cost, ship2_opt, ship2_cost, ship2_prio) = if is_pickup {
+            (
+                companion_domestic_service_for_pickup(&config.marketplace_id).to_string(),
+                "0.00".to_string(),
+                ship_svc.to_string(),
+                "0.00".to_string(),
+                "2".to_string(),
+            )
         } else {
-            item.shipping_cost.unwrap_or(config.shipping_cost).max(0.0)
+            (
+                ship_svc.to_string(),
+                format!("{ship_cost:.2}"),
+                String::new(),
+                String::new(),
+                String::new(),
+            )
         };
 
         let mut row = Vec::with_capacity(headers.len());
@@ -218,10 +247,15 @@ pub fn export_csv(
             config.item_location.clone(),
             config.postal_code.clone(),
             dispatch_str,
-            ship_type.to_string(),
-            ship_svc.to_string(),
-            format!("{ship_cost:.2}"),
+            "Flat".to_string(),
+            ship1_opt,
+            ship1_cost,
             "1".to_string(),
+        ]);
+        if any_pickup {
+            row.extend([ship2_opt, ship2_cost, ship2_prio]);
+        }
+        row.extend([
             config.returns_option.clone(),
             item.image_urls.join(VALUE_SEPARATOR),
             item.description.clone(),
@@ -550,8 +584,9 @@ mod tests {
         let out = export_csv(&[pickup_item, default_item], &cfg, &BTreeMap::new(), ACTION_ADD)
             .expect("csv export succeeds");
         assert!(out.csv_content.contains("ShippingService-1:Priority"));
-        assert!(out.csv_content.contains(",NotSpecified,DE_Pickup,0.00,1,"));
-        assert!(out.csv_content.contains(",Flat,DE_DHLPaket,5.49,1,"));
+        assert!(out.csv_content.contains("ShippingService-2:Option"));
+        assert!(out.csv_content.contains(",Flat,DE_Sonstige,0.00,1,DE_Pickup,0.00,2,"));
+        assert!(out.csv_content.contains(",Flat,DE_DHLPaket,5.49,1,,,,"));
     }
 
     #[test]

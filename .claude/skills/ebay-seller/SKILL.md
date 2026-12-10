@@ -17,7 +17,7 @@ Use this skill whenever asked to stage photos, detect or draft eBay listings, as
 
 | Layer | Location | Purpose |
 |---|---|---|
-| DB schema | `backend/migrations/20261209001_create_ebay_seller_tables.sql`, `20261209002_add_ebay_item_shipping.sql`, `20261210002_add_ebay_image_storage_path.sql`, `20261210003_fix_ebay_shipping_codes.sql` | PostgreSQL persistence (`user_api_tokens`, `ebay_user_settings`, `ebay_items`, `ebay_category_rules`, `ebay_temp_images`) |
+| DB schema | `backend/migrations/20261209001_create_ebay_seller_tables.sql`, `20261209002_add_ebay_item_shipping.sql`, `20261210002_add_ebay_image_storage_path.sql`, `20261210003_fix_ebay_shipping_codes.sql`, `20261210004_fix_non_leaf_category_171957.sql` | PostgreSQL persistence (`user_api_tokens`, `ebay_user_settings`, `ebay_items`, `ebay_category_rules`, `ebay_temp_images`) |
 | Canonical options | `backend/src/tools/ebay/options.rs` | Single source of truth for shipping presets (`DE_Pickup`, `DE_DeutschePostBrief`, `DE_DPBuecherWarensendung`, `DE_DHLPackchen`, `DE_HermesPaket`, `DE_DHLPaket`, US/GB tariffs), conditions, formats, durations |
 | Pure business logic | `backend/src/tools/ebay/{mod,crypto,validation,csv_export,images,ebay_client,llm_vision}.rs` | AES-256-GCM credential encryption, SHA-256 PAT tokens, Seller Hub CSV (`Add`/`Revise`), SSRF-safe image staging/crop/split, Vision LLM client |
 | HTTP API | `backend/src/api/ebay.rs` & `backend/src/app.rs` | Axum handlers accepting `sid` session cookies or `Authorization: Bearer tools_pat_<token>` |
@@ -56,12 +56,13 @@ Collect ALL returned `publicUrl` values in order into the item's `imageUrls` arr
 
 ## Article Creation & CSV Compliance Rules (Mandatory)
 Every article saved via `POST /api/tools/ebay/items` MUST follow these Seller Hub rules:
-1. **Valid Shipping Service Codes**: Always copy `serviceCode` and `cost` verbatim from `/api/tools/ebay/options`. Use **`DE_DHLPackchen`** (never `DE_DHLPaeckchen`) and **`DE_DPBuecherWarensendung`** (never `DE_DeutschePostWarensendung`).
-2. **Local Pickup Only (`DE_Pickup`)**: Set `shippingService: "DE_Pickup"` and `shippingCost: 0`. The CSV exporter automatically emits `ShippingType=NotSpecified`, blank `DispatchTimeMax`, and `ShippingService-1:Priority=1` (setting `Flat` with only `DE_Pickup` fails Seller Hub with `err:216309`).
-3. **Brand (`Marke`) & Model (`Modell`) Required**: Always set `"brand"` (`"Markenlos"` on `EBAY_DE` / `"Unbranded"` on EN when unbranded), `"model"` if known, and include `"Marke": ["..."]` in `"aspects"`. The CSV exporter also auto-populates `C:Marke` / `C:Modell` when missing.
-4. **Single-Value Item Specifics**: Never pass more than 1 array value for single-value aspects (`Marke`, `Modell`, `Farbe`, `Produktart`, `Material`, `Sockel`, `Größe`, `Laufradgröße`, `Rahmengröße`, `Herstellernummer`, `EAN`) — pick the dominant color/value (e.g. `["Schwarz"]`, NOT `["Schwarz", "Violett"]`).
-5. **No Literal `|` Inside Aspect Values**: Seller Hub splits multi-value CSV cells on `|`. Replace embedded pipes with `/` (e.g. `"Microsoft Xbox Series X/S"`, NOT `"Microsoft Xbox Series X|S"`).
-6. **Public HTTPS `PicURL`s for CSV Upload**: `PicURL` must be publicly reachable by eBay servers (set `PUBLIC_BASE_URL` on the backend or use public HTTPS URLs). Never rely on `http://localhost:...` for live eBay Seller Hub uploads.
+1. **Valid Leaf Category IDs**: Always verify leaf category IDs via `/api/tools/ebay/categories/search` — never use non-leaf parent IDs such as `171957` (triggers eBay Error 87; e.g., CPUs/processor OVPs use `164`).
+2. **Valid Shipping Service Codes**: Always copy `serviceCode` and `cost` verbatim from `/api/tools/ebay/options`. Use **`DE_DHLPackchen`** (never `DE_DHLPaeckchen`) and **`DE_DPBuecherWarensendung`** (never `DE_DeutschePostWarensendung`).
+3. **Local Pickup Only (`DE_Pickup`)**: Set `shippingService: "DE_Pickup"` and `shippingCost: 0`. Because eBay Seller Hub rejects `DE_Pickup` alone (`err:216309`), the CSV exporter keeps `ShippingType=Flat` and pairs `ShippingService-1:Option=DE_Sonstige` (`0.00`, Priority `1`) with `ShippingService-2:Option=DE_Pickup` (`0.00`, Priority `2`).
+4. **Brand (`Marke`) & Model (`Modell`) Required**: Always set `"brand"` (`"Markenlos"` on `EBAY_DE` / `"Unbranded"` on EN when unbranded), `"model"` if known, and include `"Marke": ["..."]` in `"aspects"`. The CSV exporter also auto-populates `C:Marke` / `C:Modell` when missing.
+5. **Single-Value Item Specifics**: Never pass more than 1 array value for single-value aspects (`Marke`, `Modell`, `Farbe`, `Produktart`, `Material`, `Sockel`, `Größe`, `Laufradgröße`, `Rahmengröße`, `Herstellernummer`, `EAN`) — pick the dominant color/value (e.g. `["Schwarz"]`, NOT `["Schwarz", "Violett"]`).
+6. **No Literal `|` Inside Aspect Values**: Seller Hub splits multi-value CSV cells on `|`. Replace embedded pipes with `/` (e.g. `"Microsoft Xbox Series X/S"`, NOT `"Microsoft Xbox Series X|S"`).
+7. **Public HTTPS `PicURL`s for CSV Upload**: `PicURL` must be publicly reachable by eBay servers (set `PUBLIC_BASE_URL` on the backend or use public HTTPS URLs). Never rely on `http://localhost:...` for live eBay Seller Hub uploads.
 
 ### 3. Research & Draft Listings
 - Optional server-side AI Vision drafting: `POST /api/tools/ebay/analyze` with `{"tempImageIds": [...], "hint": "...", "language": "de"}`.
@@ -95,7 +96,7 @@ Keep titles `<= 80` chars, sanitize descriptions to safe HTML (`<p>`, `<ul>`, `<
 
 ### 5. Validate, Export Seller Hub CSV, Import Report, or Publish
 - **Validate all**: `POST /api/tools/ebay/validate` `{}` (must return `"errorCount": 0`).
-- **Export Seller Hub CSV (UTF-8 BOM)**: `POST /api/tools/ebay/export-csv` `{"action": "Add", "force": false}` — per-item `shippingService` and `shippingCost` override account defaults, `DE_Pickup` emits `ShippingType=NotSpecified` with `ShippingService-1:Priority=1`, `C:Marke`/`C:Modell` (`Markenlos` fallback) are always exported, embedded `|` in aspect values are replaced with `/`, and single-value aspects (`Farbe`, `Marke`, etc.) are clamped to one value. Set `PUBLIC_BASE_URL` or public HTTPS `imageUrls` so eBay servers can fetch photos.
+- **Export Seller Hub CSV (UTF-8 BOM)**: `POST /api/tools/ebay/export-csv` `{"action": "Add", "force": false}` — per-item `shippingService` and `shippingCost` override account defaults, `DE_Pickup` pairs `DE_Sonstige` (Priority `1`) + `DE_Pickup` (Priority `2`) under `ShippingType=Flat`, `C:Marke`/`C:Modell` (`Markenlos` fallback) are always exported, embedded `|` in aspect values are replaced with `/`, and single-value aspects (`Farbe`, `Marke`, etc.) are clamped to one value. Set `PUBLIC_BASE_URL` or public HTTPS `imageUrls` so eBay servers can fetch photos.
 - **Import Seller Hub result CSV**: `POST /api/tools/ebay/import-results` (`{"csvText": "..."}`) so listed SKUs are marked `listed` and never duplicated.
 - **Direct Publish (requires user OAuth + policies)**: `POST /api/tools/ebay/publish` (`{"skus": []}`).
 

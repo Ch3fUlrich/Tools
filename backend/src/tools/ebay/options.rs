@@ -317,6 +317,16 @@ pub fn is_pickup_service_code(code: &str) -> bool {
         || trimmed.eq_ignore_ascii_case("LocalPickup")
 }
 
+/// Companion domestic non-pickup shipping service code paired when exporting a local pickup item,
+/// because eBay Seller Hub rejects `DE_Pickup` unless a standard domestic service is also present.
+pub fn companion_domestic_service_for_pickup(marketplace_id: &str) -> &'static str {
+    match marketplace_id.trim().to_ascii_uppercase().as_str() {
+        "EBAY_DE" | "EBAY_AT" | "EBAY_CH" => "DE_Sonstige",
+        "EBAY_GB" => "UK_OtherCourierOrDelivery",
+        _ => "ShippingMethodStandard",
+    }
+}
+
 /// Canonical single source of truth for all constrained eBay UI options & shipping tariffs.
 pub fn catalogue_for_marketplace(marketplace_id: &str) -> EbayOptionsCatalogue {
     let normalised = if marketplace_id.trim().is_empty() {
@@ -436,16 +446,21 @@ const LOCAL_CATEGORIES_DE: &[LocalCategoryEntry] = &[
         keywords: &["oculus", "quest", "meta quest", "vr", "virtual reality", "headset"],
     },
     LocalCategoryEntry {
-        id: "171957",
-        name: "Sonstige Computer-Komponenten & -Teile",
-        path: "Computer, Tablets & Netzwerk > Computer-Komponenten & -Teile > Sonstige",
-        keywords: &["ovp", "originalverpackung", "leerkarton", "box", "tray", "ryzen", "computer"],
-    },
-    LocalCategoryEntry {
         id: "164",
         name: "Prozessoren (CPUs)",
         path: "Computer, Tablets & Netzwerk > Computer-Komponenten > CPUs",
-        keywords: &["cpu", "prozessor", "intel core", "amd ryzen", "threadripper"],
+        keywords: &[
+            "cpu",
+            "prozessor",
+            "intel core",
+            "amd ryzen",
+            "ryzen",
+            "threadripper",
+            "ovp",
+            "originalverpackung",
+            "leerkarton",
+            "tray",
+        ],
     },
     LocalCategoryEntry {
         id: "170083",
@@ -670,5 +685,8 @@ mod tests {
         assert!(is_pickup_service_code("us_pickup"));
         assert!(is_pickup_service_code("UK_CollectInPerson"));
         assert!(!is_pickup_service_code("DE_DHLPaket"));
+        assert_eq!(companion_domestic_service_for_pickup("EBAY_DE"), "DE_Sonstige");
+        assert_eq!(companion_domestic_service_for_pickup("EBAY_US"), "ShippingMethodStandard");
+        assert_eq!(companion_domestic_service_for_pickup("EBAY_GB"), "UK_OtherCourierOrDelivery");
     }
 }

@@ -2271,8 +2271,9 @@ pub async fn agent_guide_handler() -> impl IntoResponse {
                 "8. Export Seller Hub CSV via POST /api/tools/ebay/export-csv OR publish directly via POST /api/tools/ebay/publish (if user eBay API credentials are configured)."
             ],
             "articleCreationRules": {
+                "leafCategories": "Always use a valid eBay leaf category ID from GET /api/tools/ebay/categories/search?q=... (never parent categories such as 171957; e.g. CPUs/OVPs use 164).",
                 "shippingCodes": "Always select shippingService and shippingCost from GET /api/tools/ebay/options. Valid DE codes: DE_Pickup, DE_DeutschePostBrief, DE_DPBuecherWarensendung (not DE_DeutschePostWarensendung), DE_DHLPackchen (not DE_DHLPaeckchen), DE_HermesPaket, DE_DHLPaket.",
-                "localPickup": "When using DE_Pickup / US_Pickup / UK_CollectInPerson alone, the CSV exporter emits ShippingType=NotSpecified, empty DispatchTimeMax, ShippingService-1:Cost=0.00, and ShippingService-1:Priority=1.",
+                "localPickup": "eBay Seller Hub rejects DE_Pickup as the sole domestic service (err:216309). For pickup items, the CSV exporter keeps ShippingType=Flat, pairs ShippingService-1:Option=DE_Sonstige (Cost=0.00, Priority=1) with ShippingService-2:Option=DE_Pickup (Cost=0.00, Priority=2).",
                 "brandAndModel": "Always populate brand (use 'Markenlos' on EBAY_DE or 'Unbranded' otherwise when unbranded) and model if known. CSV export also auto-populates C:Marke/C:Brand and C:Modell/C:Model if omitted from aspects.",
                 "singleValueAspects": "Single-value aspects (Marke, Modell, Farbe, Produktart, Material, Sockel, Größe, Laufradgröße, Rahmengröße, Herstellernummer, EAN) must contain at most 1 value in aspects arrays.",
                 "noPipeInValues": "Never embed literal '|' inside any aspect value (eBay Seller Hub splits CSV aspect columns on '|'). Use '/' instead, e.g. 'Microsoft Xbox Series X/S'.",
