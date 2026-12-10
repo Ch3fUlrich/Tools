@@ -55,6 +55,43 @@ pub fn resolve_condition(item: &EbayItem, rules: Option<&CategoryRules>) -> Cond
     }
 }
 
+pub(crate) fn is_universal_single_value_aspect(name: &str) -> bool {
+    matches!(
+        name.trim().to_lowercase().as_str(),
+        "marke"
+            | "brand"
+            | "modell"
+            | "model"
+            | "farbe"
+            | "color"
+            | "colour"
+            | "produktart"
+            | "type"
+            | "herstellernummer"
+            | "mpn"
+            | "ean"
+            | "upc"
+            | "isbn"
+            | "größe"
+            | "grösse"
+            | "size"
+            | "laufradgröße"
+            | "laufradgrösse"
+            | "rahmengröße"
+            | "rahmengrösse"
+            | "sockel"
+            | "material"
+    )
+}
+
+pub(crate) fn is_localhost_image_url(url: &str) -> bool {
+    let lower = url.trim().to_ascii_lowercase();
+    lower.starts_with("http://localhost")
+        || lower.starts_with("https://localhost")
+        || lower.starts_with("http://127.0.0.1")
+        || lower.starts_with("https://127.0.0.1")
+}
+
 fn normalise_aspect_name(name: &str) -> String {
     name.chars().flat_map(|c| c.to_lowercase()).filter(|c| c.is_ascii_alphanumeric()).collect()
 }
@@ -119,6 +156,14 @@ pub fn validate_item(item: &EbayItem, rules: Option<&CategoryRules>) -> Vec<Vali
             format!("{} images, eBay allows {MAX_IMAGES}", item.image_urls.len()),
         );
     }
+    if item.image_urls.iter().any(|u| is_localhost_image_url(u)) {
+        push_issue(
+            &mut issues,
+            ValidationLevel::Warning,
+            sku,
+            "image URL points to localhost/127.0.0.1; eBay cannot fetch local URLs unless PUBLIC_BASE_URL or public HTTPS links are used".to_string(),
+        );
+    }
     if item.price <= 0.0 || !item.price.is_finite() {
         push_issue(
             &mut issues,
@@ -165,6 +210,19 @@ pub fn validate_item(item: &EbayItem, rules: Option<&CategoryRules>) -> Vec<Vali
     }
 
     let Some(rules) = rules else {
+        for (name, values) in &item.aspects {
+            if is_universal_single_value_aspect(name) && values.len() > 1 {
+                issues.push(ValidationIssue {
+                    level: ValidationLevel::Error,
+                    sku: sku.clone(),
+                    message: format!(
+                        "item specific {name:?} accepts one value only, got {}: {:?}",
+                        values.len(),
+                        values
+                    ),
+                });
+            }
+        }
         issues.push(ValidationIssue {
             level: ValidationLevel::Warning,
             sku: sku.clone(),
@@ -182,7 +240,13 @@ pub fn validate_item(item: &EbayItem, rules: Option<&CategoryRules>) -> Vec<Vali
     }
 
     for req_name in &rules.required_aspects {
-        let missing = item.aspects.get(req_name).is_none_or(|v| v.is_empty());
+        let req_lower = req_name.trim().to_lowercase();
+        let satisfied_by_item_field = ((req_lower == "marke" || req_lower == "brand")
+            && !item.brand.trim().is_empty())
+            || ((req_lower == "modell" || req_lower == "model") && !item.model.trim().is_empty());
+        let missing =
+            item.aspects.get(req_name).is_none_or(|v| v.iter().all(|s| s.trim().is_empty()))
+                && !satisfied_by_item_field;
         if missing {
             issues.push(ValidationIssue {
                 level: ValidationLevel::Error,
@@ -210,7 +274,10 @@ pub fn validate_item(item: &EbayItem, rules: Option<&CategoryRules>) -> Vec<Vali
             continue;
         }
 
-        if rules.single_value_aspects.iter().any(|s| s == name) && values.len() > 1 {
+        if (rules.single_value_aspects.iter().any(|s| s == name)
+            || is_universal_single_value_aspect(name))
+            && values.len() > 1
+        {
             issues.push(ValidationIssue {
                 level: ValidationLevel::Error,
                 sku: sku.clone(),
@@ -402,6 +469,7 @@ mod tests {
         let mut item = sample_item();
         item.start_price = Some(25.0); // higher than price -> warning
         item.aspects.remove("Marke"); // missing required -> error
+        item.brand.clear();
         item.aspects.insert("Empty".to_string(), vec![]); // empty -> warning
         item.aspects.insert("Kapazitaet".to_string(), vec!["1000".to_string(), "2000".to_string()]); // collision with Akkukapazitaet + multi-value -> error
         item.aspects.insert("Speicherkapazität".to_string(), vec!["32 GB".to_string()]); // invalid selection -> error
@@ -427,5 +495,21 @@ mod tests {
         let rules = sample_rules();
         let issues = validate_catalog(&[item], &BTreeMap::from([("170083".to_string(), rules)]));
         assert!(issues.iter().any(|i| i.message.contains("accepts one value only")));
+    }
+
+    #[test]
+    fn test_universal_single_value_aspect_without_cached_rules_and_localhost_warning() {
+        let mut item = sample_item();
+        item.aspects
+            .insert("Farbe".to_string(), vec!["Schwarz".to_string(), "Violett".to_string()]);
+        item.image_urls = vec!["http://localhost:3002/api/tools/ebay/images/abc".to_string()];
+
+        let issues = validate_item(&item, None);
+        assert!(issues
+            .iter()
+            .any(|i| i.level == ValidationLevel::Error && i.message.contains("Farbe")));
+        assert!(issues
+            .iter()
+            .any(|i| i.level == ValidationLevel::Warning && i.message.contains("localhost")));
     }
 }

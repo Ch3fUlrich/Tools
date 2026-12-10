@@ -207,7 +207,7 @@ fn shipping_presets_for(marketplace_id: &str) -> (&'static str, &'static str, Ve
                     id: "warensendung",
                     label: "Deutsche Post Warensendung (€2.55)",
                     short_label: "Warensendung",
-                    service_code: "DE_DeutschePostWarensendung",
+                    service_code: "DE_DPBuecherWarensendung",
                     cost: 2.55,
                     currency: "EUR",
                     currency_symbol: "€",
@@ -220,7 +220,7 @@ fn shipping_presets_for(marketplace_id: &str) -> (&'static str, &'static str, Ve
                     id: "dhl_paeckchen_s",
                     label: "DHL Päckchen S bis 2 kg (€4.19)",
                     short_label: "DHL Päckchen S",
-                    service_code: "DE_DHLPaeckchen",
+                    service_code: "DE_DHLPackchen",
                     cost: 4.19,
                     currency: "EUR",
                     currency_symbol: "€",
@@ -297,6 +297,24 @@ fn shipping_presets_for(marketplace_id: &str) -> (&'static str, &'static str, Ve
             ],
         ),
     }
+}
+
+/// Maps deprecated or misspelled German shipping service codes to eBay's valid `ShippingServiceCodeType` values.
+pub fn normalise_shipping_service_code(code: &str) -> &str {
+    match code.trim() {
+        "DE_DHLPaeckchen" => "DE_DHLPackchen",
+        "DE_DeutschePostWarensendung" => "DE_DPBuecherWarensendung",
+        other => other,
+    }
+}
+
+/// Returns `true` when the shipping service represents buyer local pickup / collection in person.
+pub fn is_pickup_service_code(code: &str) -> bool {
+    let trimmed = code.trim();
+    trimmed.eq_ignore_ascii_case("DE_Pickup")
+        || trimmed.eq_ignore_ascii_case("US_Pickup")
+        || trimmed.eq_ignore_ascii_case("UK_CollectInPerson")
+        || trimmed.eq_ignore_ascii_case("LocalPickup")
 }
 
 /// Canonical single source of truth for all constrained eBay UI options & shipping tariffs.
@@ -638,5 +656,19 @@ mod tests {
         assert_eq!(dropper.first().map(|s| s.category_id.as_str()), Some("177824"));
 
         assert!(suggest_local_categories("   ", "EBAY_DE").is_empty());
+    }
+
+    #[test]
+    fn normalises_deprecated_shipping_codes_and_detects_pickup() {
+        assert_eq!(normalise_shipping_service_code("DE_DHLPaeckchen"), "DE_DHLPackchen");
+        assert_eq!(
+            normalise_shipping_service_code("DE_DeutschePostWarensendung"),
+            "DE_DPBuecherWarensendung"
+        );
+        assert_eq!(normalise_shipping_service_code("  DE_DHLPaket  "), "DE_DHLPaket");
+        assert!(is_pickup_service_code("DE_Pickup"));
+        assert!(is_pickup_service_code("us_pickup"));
+        assert!(is_pickup_service_code("UK_CollectInPerson"));
+        assert!(!is_pickup_service_code("DE_DHLPaket"));
     }
 }

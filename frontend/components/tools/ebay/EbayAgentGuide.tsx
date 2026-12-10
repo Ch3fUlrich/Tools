@@ -21,13 +21,13 @@ export const EbayAgentGuide: React.FC = () => {
   const apiBase = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
   const agentPrompt = `You have access to the Tools eBay Seller API at ${apiBase}/api/tools/ebay.
 Authenticate every request with header: Authorization: Bearer <YOUR_TOOLS_PAT>
-1. Read ${apiBase}/api/tools/ebay/agent-guide for live endpoints.
+1. Read ${apiBase}/api/tools/ebay/agent-guide and ${apiBase}/api/tools/ebay/options?marketplace=EBAY_DE for live endpoints, articleCreationRules, and canonical shipping tariffs.
 2. Upload local photos via POST /api/tools/ebay/images (multipart 'file' or JSON {filename, dataBase64}) to obtain publicUrl and id.
-3. Crop/split multi-item photos via POST /api/tools/ebay/images/{id}/crop or /split, or call POST /api/tools/ebay/analyze.
+3. Crop/rotate/split photos via POST /api/tools/ebay/images/{id}/crop, /rotate, or /split, or call POST /api/tools/ebay/analyze.
 4. Search category via GET /api/tools/ebay/categories/search?q=... and rules via GET /api/tools/ebay/categories/{id}/rules.
 5. Check active prices via POST /api/tools/ebay/price-check.
-6. Create/update catalog entries via POST /api/tools/ebay/items.
-7. Validate with POST /api/tools/ebay/validate and export Seller Hub CSV via POST /api/tools/ebay/export-csv (or publish directly via POST /api/tools/ebay/publish).`;
+6. Create/update catalog entries via POST /api/tools/ebay/items using exact shippingService/shippingCost from /options (e.g. DE_DHLPackchen, DE_DPBuecherWarensendung, DE_DHLPaket, DE_Pickup), non-empty brand ('Markenlos' if unbranded), single-value aspects (Farbe, Marke, Produktart max 1 value), and no literal '|' inside aspect values.
+7. Validate with POST /api/tools/ebay/validate and export Seller Hub CSV via POST /api/tools/ebay/export-csv (requires public HTTPS image URLs / PUBLIC_BASE_URL) or publish directly via POST /api/tools/ebay/publish.`;
 
   const handleCopy = async () => {
     try {

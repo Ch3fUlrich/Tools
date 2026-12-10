@@ -1,4 +1,5 @@
 use super::ebay_client::BoxFuture;
+use super::validation::is_universal_single_value_aspect;
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -175,6 +176,9 @@ pub async fn analyze_images_with_llm<H: LlmHttp>(
         \"suggestedStartPrice\":9.99,\"aspects\":{{\"Marke\":[\"...\"]}},\"sourceImageIndex\":0,\"cropBox\":[0.0,0.0,1.0,1.0],\"rotationDegrees\":0}}]}}. \
         If an image is rotated sideways or upside down, set rotationDegrees to 90, 180, or 270 (clockwise degrees needed to make it upright; otherwise 0). \
         If multiple distinct articles appear in one image, emit one object per article with accurate fractional cropBox [left,top,right,bottom] in 0..1. \
+        Always set 'brand' ('Markenlos' if unbranded for DE) and include 'Marke' in 'aspects'. \
+        Keep single-value aspects ('Marke', 'Modell', 'Farbe', 'Produktart', 'Material', 'Sockel', 'Größe', 'Laufradgröße') to exactly 1 element in their array. \
+        Never embed literal '|' inside any aspect value (use '/' instead, e.g. 'Xbox Series X/S'). \
         Keep titles <= 80 characters and no ALL CAPS."
     );
 
@@ -236,6 +240,27 @@ pub async fn analyze_images_with_llm<H: LlmHttp>(
             225..=314 => 270,
             _ => 0,
         };
+        if a.brand.trim().is_empty() && language.eq_ignore_ascii_case("de") {
+            a.brand = "Markenlos".to_string();
+        }
+        let mut cleaned_aspects: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for (k, vals) in &a.aspects {
+            let mut norm_vals: Vec<String> =
+                vals.iter().map(|v| v.trim().replace('|', "/")).filter(|v| !v.is_empty()).collect();
+            if is_universal_single_value_aspect(k) && norm_vals.len() > 1 {
+                norm_vals.truncate(1);
+            }
+            if !norm_vals.is_empty() {
+                cleaned_aspects.insert(k.clone(), norm_vals);
+            }
+        }
+        let has_marke = cleaned_aspects.keys().any(|k| {
+            k.trim().eq_ignore_ascii_case("marke") || k.trim().eq_ignore_ascii_case("brand")
+        });
+        if !has_marke && !a.brand.trim().is_empty() {
+            cleaned_aspects.insert("Marke".to_string(), vec![a.brand.trim().replace('|', "/")]);
+        }
+        a.aspects = cleaned_aspects;
     }
     Ok(articles)
 }

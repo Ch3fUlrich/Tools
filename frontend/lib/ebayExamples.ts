@@ -63,7 +63,7 @@ export const DEMO_EBAY_ITEMS: EbayItem[] = [
       makeSvgPreview('Sony WH-1000XM5', 'Bluetooth ANC Over-Ear · Foto 1/2', '#312e81', '#6d28d9', 'DEMO · AUDIO'),
       makeSvgPreview('Originalverpackung', 'Inkl. Case & Kabel · Foto 2/2', '#1e1b4b', '#4338ca', 'FOTO 2'),
     ],
-    shippingService: 'DE_DHLPaeckchen',
+    shippingService: 'DE_DHLPackchen',
     shippingCost: 4.19,
     listingStatus: 'pending',
     ebayItemId: '',

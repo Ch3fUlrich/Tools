@@ -1,6 +1,7 @@
 use super::{
-    validation::resolve_condition, CategoryRules, EbayItem, EbaySellerConfig, ListingStatus,
-    ValidationIssue,
+    options::{is_pickup_service_code, normalise_shipping_service_code},
+    validation::{is_localhost_image_url, is_universal_single_value_aspect, resolve_condition},
+    CategoryRules, EbayItem, EbaySellerConfig, ListingStatus, ValidationIssue, ValidationLevel,
 };
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
@@ -21,6 +22,7 @@ pub const BASE_COLUMNS: &[&str] = &[
     "ShippingType",
     "ShippingService-1:Option",
     "ShippingService-1:Cost",
+    "ShippingService-1:Priority",
     "ReturnsAcceptedOption",
     "PicURL",
     "*Description",
@@ -49,10 +51,10 @@ pub fn action_column(config: &EbaySellerConfig) -> String {
     )
 }
 
-pub fn aspect_columns(items: &[EbayItem]) -> Vec<String> {
+fn aspect_columns_from_maps(maps: &[BTreeMap<String, Vec<String>>]) -> Vec<String> {
     let mut usage: HashMap<String, usize> = HashMap::new();
-    for item in items {
-        for name in item.aspects.keys() {
+    for aspects in maps {
+        for name in aspects.keys() {
             *usage.entry(name.clone()).or_insert(0) += 1;
         }
     }
@@ -64,6 +66,77 @@ pub fn aspect_columns(items: &[EbayItem]) -> Vec<String> {
     names
 }
 
+fn sanitise_aspect_value(val: &str) -> String {
+    // eBay uses '|' as multi-value CSV delimiter; replace embedded pipes (e.g. "Series X|S") safely.
+    val.trim().replace('|', "/")
+}
+
+fn is_single_value_aspect(name: &str, rules: Option<&CategoryRules>) -> bool {
+    is_universal_single_value_aspect(name)
+        || rules.is_some_and(|r| r.single_value_aspects.iter().any(|s| s == name))
+}
+
+fn effective_aspects(
+    item: &EbayItem,
+    config: &EbaySellerConfig,
+    rules: Option<&CategoryRules>,
+    issues: &mut Vec<ValidationIssue>,
+) -> BTreeMap<String, Vec<String>> {
+    let mut map: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (k, vals) in &item.aspects {
+        let cleaned: Vec<String> =
+            vals.iter().map(|v| sanitise_aspect_value(v)).filter(|v| !v.is_empty()).collect();
+        if !cleaned.is_empty() {
+            map.insert(k.clone(), cleaned);
+        }
+    }
+
+    let is_german = matches!(
+        config.marketplace_id.trim().to_ascii_uppercase().as_str(),
+        "EBAY_DE" | "EBAY_AT" | "EBAY_CH"
+    );
+    let (brand_key, model_key, fallback_brand) =
+        if is_german { ("Marke", "Modell", "Markenlos") } else { ("Brand", "Model", "Unbranded") };
+
+    let has_brand = map.iter().any(|(k, vals)| {
+        let lower = k.trim().to_ascii_lowercase();
+        (lower == "marke" || lower == "brand") && !vals.is_empty()
+    });
+    if !has_brand {
+        let brand_val = sanitise_aspect_value(&item.brand);
+        let chosen = if brand_val.is_empty() { fallback_brand.to_string() } else { brand_val };
+        map.insert(brand_key.to_string(), vec![chosen]);
+    }
+
+    let has_model = map.iter().any(|(k, vals)| {
+        let lower = k.trim().to_ascii_lowercase();
+        (lower == "modell" || lower == "model") && !vals.is_empty()
+    });
+    if !has_model {
+        let model_val = sanitise_aspect_value(&item.model);
+        if !model_val.is_empty() {
+            map.insert(model_key.to_string(), vec![model_val]);
+        }
+    }
+
+    for (name, vals) in map.iter_mut() {
+        if is_single_value_aspect(name, rules) && vals.len() > 1 {
+            let kept = vals[0].clone();
+            let dropped = vals[1..].join(", ");
+            vals.truncate(1);
+            issues.push(ValidationIssue {
+                level: ValidationLevel::Warning,
+                sku: item.sku.clone(),
+                message: format!(
+                    "item specific {name:?} accepts one value only; exported {kept:?} and dropped [{dropped}]"
+                ),
+            });
+        }
+    }
+
+    map
+}
+
 pub fn export_csv(
     items: &[EbayItem],
     config: &EbaySellerConfig,
@@ -71,7 +144,14 @@ pub fn export_csv(
     action: &str,
 ) -> Result<CsvExportOutput, String> {
     let action = if action == ACTION_REVISE { ACTION_REVISE } else { ACTION_ADD };
-    let aspects = aspect_columns(items);
+    let mut issues = Vec::new();
+    let prepared_aspects: Vec<BTreeMap<String, Vec<String>>> = items
+        .iter()
+        .map(|item| {
+            effective_aspects(item, config, rules_by_cat.get(&item.category_id), &mut issues)
+        })
+        .collect();
+    let aspects = aspect_columns_from_maps(&prepared_aspects);
     let mut headers = Vec::new();
     headers.push(action_column(config));
     if action == ACTION_REVISE {
@@ -87,25 +167,39 @@ pub fn export_csv(
     let mut wtr = csv::Writer::from_writer(Vec::new());
     wtr.write_record(&headers).map_err(|e| format!("CSV header write failed: {e}"))?;
 
-    let mut issues = Vec::new();
     let mut skus = Vec::with_capacity(items.len());
 
-    for item in items {
+    for (item, item_aspects) in items.iter().zip(prepared_aspects.iter()) {
         let choice = resolve_condition(item, rules_by_cat.get(&item.category_id));
         if let Some(issue) = choice.issue {
             issues.push(issue);
+        }
+        if item.image_urls.iter().any(|u| is_localhost_image_url(u)) {
+            issues.push(ValidationIssue {
+                level: ValidationLevel::Warning,
+                sku: item.sku.clone(),
+                message: "PicURL uses localhost/127.0.0.1 which eBay servers cannot download; set PUBLIC_BASE_URL or public HTTPS links".to_string(),
+            });
         }
         skus.push(item.sku.clone());
 
         let duration =
             if item.is_auction() { config.auction_days.to_string() } else { "GTC".to_string() };
-        let ship_svc = item
+        let raw_ship = item
             .shipping_service
             .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .unwrap_or(&config.shipping_service);
-        let ship_cost = item.shipping_cost.unwrap_or(config.shipping_cost).max(0.0);
+        let ship_svc = normalise_shipping_service_code(raw_ship);
+        let is_pickup = is_pickup_service_code(ship_svc);
+        let dispatch_str = if is_pickup { String::new() } else { config.dispatch_days.to_string() };
+        let ship_type = if is_pickup { "NotSpecified" } else { "Flat" };
+        let ship_cost = if is_pickup {
+            0.0
+        } else {
+            item.shipping_cost.unwrap_or(config.shipping_cost).max(0.0)
+        };
 
         let mut row = Vec::with_capacity(headers.len());
         row.push(action.to_string());
@@ -123,10 +217,11 @@ pub fn export_csv(
             choice.condition_id,
             config.item_location.clone(),
             config.postal_code.clone(),
-            config.dispatch_days.to_string(),
-            "Flat".to_string(),
+            dispatch_str,
+            ship_type.to_string(),
             ship_svc.to_string(),
             format!("{ship_cost:.2}"),
+            "1".to_string(),
             config.returns_option.clone(),
             item.image_urls.join(VALUE_SEPARATOR),
             item.description.clone(),
@@ -134,7 +229,7 @@ pub fn export_csv(
 
         for aspect in &aspects {
             let joined =
-                item.aspects.get(aspect).map(|vals| vals.join(VALUE_SEPARATOR)).unwrap_or_default();
+                item_aspects.get(aspect).map(|vals| vals.join(VALUE_SEPARATOR)).unwrap_or_default();
             row.push(joined);
         }
 
@@ -454,7 +549,47 @@ mod tests {
         let cfg = EbaySellerConfig::default();
         let out = export_csv(&[pickup_item, default_item], &cfg, &BTreeMap::new(), ACTION_ADD)
             .expect("csv export succeeds");
-        assert!(out.csv_content.contains(",DE_Pickup,0.00,"));
-        assert!(out.csv_content.contains(",DE_DHLPaket,5.49,"));
+        assert!(out.csv_content.contains("ShippingService-1:Priority"));
+        assert!(out.csv_content.contains(",NotSpecified,DE_Pickup,0.00,1,"));
+        assert!(out.csv_content.contains(",Flat,DE_DHLPaket,5.49,1,"));
+    }
+
+    #[test]
+    fn test_export_csv_normalises_shipping_injects_brand_model_and_clamps_single_value() {
+        let mut item = test_item("XBOX-OR-BIKE", "Auction");
+        item.aspects.clear();
+        item.brand = "Giant".to_string();
+        item.model = "Contact Switch".to_string();
+        item.aspects
+            .insert("Farbe".to_string(), vec!["Schwarz".to_string(), "Violett".to_string()]);
+        item.aspects.insert(
+            "Plattform".to_string(),
+            vec!["Microsoft Xbox Series X|S".to_string(), "Microsoft Xbox One".to_string()],
+        );
+        item.shipping_service = Some("DE_DHLPaeckchen".to_string());
+        item.shipping_cost = Some(4.19);
+        item.image_urls = vec!["http://localhost:3002/api/tools/ebay/images/abc".to_string()];
+
+        let cfg = EbaySellerConfig {
+            shipping_service: "DE_DeutschePostWarensendung".to_string(),
+            ..Default::default()
+        };
+        let mut item2 = test_item("EMPTY-BRAND", "FixedPrice");
+        item2.aspects.clear();
+        item2.brand.clear();
+        item2.model.clear();
+
+        let out = export_csv(&[item, item2], &cfg, &BTreeMap::new(), ACTION_ADD)
+            .expect("csv export succeeds");
+        assert!(out.csv_content.contains("C:Marke"));
+        assert!(out.csv_content.contains("C:Modell"));
+        assert!(out.csv_content.contains(",Flat,DE_DHLPackchen,4.19,1,"));
+        assert!(out.csv_content.contains(",Flat,DE_DPBuecherWarensendung,5.49,1,"));
+        assert!(out.csv_content.contains("Microsoft Xbox Series X/S|Microsoft Xbox One"));
+        assert!(out.csv_content.contains(",Giant,"));
+        assert!(out.csv_content.contains(",Markenlos,"));
+        assert!(!out.csv_content.contains("Schwarz|Violett"));
+        assert!(out.issues.iter().any(|i| i.message.contains("Farbe")));
+        assert!(out.issues.iter().any(|i| i.message.contains("localhost")));
     }
 }

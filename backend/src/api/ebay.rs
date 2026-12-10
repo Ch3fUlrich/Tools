@@ -20,7 +20,9 @@ use crate::tools::ebay::{
         validate_external_image_url, DEFAULT_MAX_EDGE_PX,
     },
     llm_vision::{analyze_images_with_llm, ReqwestLlmClient, VisionImageInput},
-    options::{catalogue_for_marketplace, suggest_local_categories},
+    options::{
+        catalogue_for_marketplace, normalise_shipping_service_code, suggest_local_categories,
+    },
     validation::{has_errors, skus_with_errors, validate_catalog},
     CategoryRules, EbayItem, EbaySellerConfig, ListingStatus, ValidationLevel,
     DEFAULT_TEMP_IMAGE_TTL_HOURS,
@@ -382,7 +384,7 @@ fn req_to_item(sku: String, req: UpsertItemRequest) -> Result<EbayItem, String> 
         image_urls: req.image_urls,
         shipping_service: req
             .shipping_service
-            .map(|s| s.trim().to_string())
+            .map(|s| normalise_shipping_service_code(&s).to_string())
             .filter(|s| !s.is_empty()),
         shipping_cost: req.shipping_cost.map(|c| c.max(0.0)),
         verified: req.verified,
@@ -1955,7 +1957,9 @@ pub async fn update_settings_handler(
     let loc = req.item_location.unwrap_or(cur.item_location);
     let zip = req.postal_code.unwrap_or(cur.postal_code);
     let dispatch = req.dispatch_days.unwrap_or(cur.dispatch_days).clamp(0, 30);
-    let ship_svc = req.shipping_service.unwrap_or(cur.shipping_service);
+    let ship_svc =
+        normalise_shipping_service_code(&req.shipping_service.unwrap_or(cur.shipping_service))
+            .to_string();
     let ship_cost = req.shipping_cost.unwrap_or(cur.shipping_cost).max(0.0);
     let returns_opt = req.returns_option.unwrap_or(cur.returns_option);
     let auction_days = req.auction_days.unwrap_or(cur.auction_days).clamp(1, 30);
@@ -2259,13 +2263,21 @@ pub async fn agent_guide_handler() -> impl IntoResponse {
             "workflow": [
                 "1. Fetch canonical shipping tariffs & constrained option values via GET /api/tools/ebay/options?marketplace=EBAY_DE.",
                 "2. Upload product photo(s) via POST /api/tools/ebay/images (multipart 'file' or JSON {filename, dataBase64}) -> receives {id, publicUrl}.",
-                "3. Optionally crop multi-item photos via POST /api/tools/ebay/images/{id}/crop or split via .../split.",
+                "3. Optionally crop multi-item photos via POST /api/tools/ebay/images/{id}/crop, rotate upright via POST /api/tools/ebay/images/{id}/rotate, or split grids via .../split.",
                 "4. Either call POST /api/tools/ebay/analyze with {tempImageIds, hint} for server-side Vision LLM drafting, OR inspect photos yourself and draft listing fields.",
                 "5. Search eBay category via GET /api/tools/ebay/categories/search?q=..., fetch required aspects via GET /api/tools/ebay/categories/{id}/rules, and check active prices via POST /api/tools/ebay/price-check.",
-                "6. Save item to catalog via POST /api/tools/ebay/items (or PUT /api/tools/ebay/items/{sku}), optionally setting shippingService & shippingCost from /options.",
-                "7. Validate via POST /api/tools/ebay/validate.",
+                "6. Save item to catalog via POST /api/tools/ebay/items (or PUT /api/tools/ebay/items/{sku}), setting shippingService & shippingCost strictly from /options.",
+                "7. Validate via POST /api/tools/ebay/validate (must report errorCount = 0).",
                 "8. Export Seller Hub CSV via POST /api/tools/ebay/export-csv OR publish directly via POST /api/tools/ebay/publish (if user eBay API credentials are configured)."
             ],
+            "articleCreationRules": {
+                "shippingCodes": "Always select shippingService and shippingCost from GET /api/tools/ebay/options. Valid DE codes: DE_Pickup, DE_DeutschePostBrief, DE_DPBuecherWarensendung (not DE_DeutschePostWarensendung), DE_DHLPackchen (not DE_DHLPaeckchen), DE_HermesPaket, DE_DHLPaket.",
+                "localPickup": "When using DE_Pickup / US_Pickup / UK_CollectInPerson alone, the CSV exporter emits ShippingType=NotSpecified, empty DispatchTimeMax, ShippingService-1:Cost=0.00, and ShippingService-1:Priority=1.",
+                "brandAndModel": "Always populate brand (use 'Markenlos' on EBAY_DE or 'Unbranded' otherwise when unbranded) and model if known. CSV export also auto-populates C:Marke/C:Brand and C:Modell/C:Model if omitted from aspects.",
+                "singleValueAspects": "Single-value aspects (Marke, Modell, Farbe, Produktart, Material, Sockel, Größe, Laufradgröße, Rahmengröße, Herstellernummer, EAN) must contain at most 1 value in aspects arrays.",
+                "noPipeInValues": "Never embed literal '|' inside any aspect value (eBay Seller Hub splits CSV aspect columns on '|'). Use '/' instead, e.g. 'Microsoft Xbox Series X/S'.",
+                "publicImageUrls": "PicURL values in Seller Hub CSVs must be publicly reachable HTTPS URLs (configure PUBLIC_BASE_URL or use public HTTPS image links); eBay servers cannot download http://localhost:... URLs."
+            },
             "endpoints": {
                 "options": "GET /api/tools/ebay/options?marketplace=EBAY_DE",
                 "items": "GET|POST /api/tools/ebay/items, PUT|DELETE /api/tools/ebay/items/{sku}",
