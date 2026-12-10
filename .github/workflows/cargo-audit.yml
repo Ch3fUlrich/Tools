@@ -32,5 +32,6 @@ jobs:
 
       - name: Run cargo audit
         working-directory: ./backend
-        # RUSTSEC-2023-0071: rsa Marvin attack (medium, no fix available — transitive via sqlx-mysql/openidconnect)
-        run: cargo audit --ignore RUSTSEC-2023-0071
+        # RUSTSEC-2023-0071: rsa Marvin attack (medium, no fix available — transitive via optional sqlx-mysql/openidconnect)
+        # RUSTSEC-2026-0459: libsqlite3-sys 0.30.1 via inactive optional sqlx-sqlite 0.8.6 (`sqlite` feature disabled; PostgreSQL only)
+        run: cargo audit --ignore RUSTSEC-2023-0071 --ignore RUSTSEC-2026-0459

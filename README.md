@@ -145,11 +145,12 @@ Builds editable visual timelines with stages, arrows, range blocks, legend group
 ### 🏷️ eBay Seller Studio
 Turns product photos into validated eBay listings with an interactive Preview Card grid, compact Multi-Article Grid, inline Editable Table, and remote AI-agent automation.
 
-**Why this exists:** Creating eBay Seller Hub listings by hand requires writing SEO titles (<=80 chars), sanitized HTML descriptions, category specifics, condition codes, and shipping tariffs across many photos. eBay Seller Studio provides a single-source-of-truth workspace stored in PostgreSQL and accessible both via the web UI and via scoped Personal Access Tokens (`tools_pat_...`) for AI agents on any device.
+**Why this exists:** Creating eBay Seller Hub listings by hand requires writing SEO titles (<=80 chars), sanitized HTML descriptions, category specifics, condition codes, and shipping tariffs across many photos. eBay Seller Studio provides a single-source-of-truth workspace stored uniformly in PostgreSQL 16 and accessible both via the web UI (including interactive demo examples when signed out) and via scoped Personal Access Tokens (`tools_pat_...`) for AI agents on any device.
 
-- **Multiple views:** Switch between **Preview Cards** (photo carousel, price & start bid, clickable shipping option pill, sanitized HTML description preview), **Compact Grid** (dense multi-article grid), and **Editable Table**.
-- **Single-source-of-truth options & shipping catalogue:** All constrained controls (German/US/UK parcel tariffs from `Abholung €0.00` to `DHL Paket 31,5 kg €19.99`, formats, conditions, dispatch days, durations, returns, TTLs) come from `GET /api/tools/ebay/options` and render as clickable buttons with per-item DB overrides (`ebay_items.shipping_service`, `shipping_cost`).
-- **Multi-photo hosting & AI Vision:** Upload multiple photos per article (with split-grid & crop tools), inspect every photo in a reorderable gallery strip, or connect any OpenAI-compatible Vision model (`OpenAI`, `Gemini`, `OpenRouter`, local `Ollama`).
+- **Multiple views & human verification:** Switch between **Preview Cards** (photo carousel, price & start bid, clickable shipping option pill, sanitized HTML description preview), **Compact Grid** (dense multi-article grid), and **Editable Table**. Mark reviewed listings with a green **Verify** checkbox (adding a green border) or remove them via the red trashbin button.
+- **Lightbox, rotate 90°/180°, crop & auto-orientation:** Click any image or `⤢` to maximize it, navigate multiple angles, rotate `90° Left`, `90° Right`, or `180°`, or crop inline. Uploaded phone photos are automatically EXIF-oriented, and Vision AI detects sideways/upside-down photos (`rotationDegrees`) and leaf categories (`categoryId`) automatically.
+- **Single-source-of-truth options & shipping catalogue:** All constrained controls (German/US/UK parcel tariffs from `Abholung €0.00` to `DHL Paket 31,5 kg €19.99`, formats, conditions, dispatch days, durations, returns, TTLs) come from `GET /api/tools/ebay/options` and render as clickable buttons with per-item DB overrides (`ebay_items.shipping_service`, `shipping_cost`, `verified`).
+- **Compressed hybrid blob storage:** All structured user data, listings, encrypted keys, PAT tokens, training data, and dice history live uniformly in **PostgreSQL 16** (with Redis 7 for ephemeral sessions/rate limits). Temporary hosted photos are encoded as optimized JPEGs (<=1600px, quality 88) and stored on a Docker bind-mounted volume (`./data/ebay-images:/data/ebay-images` via `EBAY_IMAGE_STORAGE_DIR`) with metadata in Postgres and automatic fallback to Postgres `BYTEA` when running without a volume.
 - **Export or publish directly:** Validate all rules, export a UTF-8 BOM Seller Hub CSV (`Add` / `Revise`) and re-import Seller Hub reports so live listings are never duplicated, or publish directly via the eBay Sell Inventory API when OAuth & business policies are configured.
 
 ---
@@ -281,9 +282,10 @@ eBay Seller Studio (public guide/options + image download; remaining routes acce
 GET    /api/tools/ebay/agent-guide                  — machine-readable agent API contract (public)
 GET    /api/tools/ebay/options?marketplace=EBAY_DE  — canonical shipping tariffs & constrained options (public)
 GET    /api/tools/ebay/images/{token}               — temporary public image download (CORS/CORP-safe)
-GET/POST /api/tools/ebay/images[/{id}/crop|/split]  — stage, split, crop, delete multi-article photos
-POST   /api/tools/ebay/analyze                      — AI Vision article detection & drafting
-GET/POST/PUT/DELETE /api/tools/ebay/items[/{sku}]   — per-user listing CRUD (with per-item shipping)
+GET/POST /api/tools/ebay/images[/{id}/crop|/rotate|/split] — stage, split, rotate, crop, delete photos
+POST   /api/tools/ebay/analyze                      — AI Vision article detection, auto-rotate & category lookup
+GET    /api/tools/ebay/categories/search?q=...      — eBay category search (live Taxonomy API + local fallback)
+GET/POST/PUT/DELETE /api/tools/ebay/items[/{sku}]   — per-user listing CRUD (shipping & verified status)
 GET/POST /api/tools/ebay/validate|export-csv|import-results|publish
 GET/PUT  /api/tools/ebay/settings                   — encrypted LLM/eBay keys & seller defaults
 GET/POST/DELETE /api/tools/ebay/tokens[/{id}]       — manage scoped Personal Access Tokens (PAT)
@@ -302,7 +304,8 @@ reachable — a test pins the blood level substance list so the two cannot drift
 |-------|-----------|
 | Frontend | Next.js 16, React 19, TypeScript, Tailwind CSS 4 |
 | Backend | Rust, Axum 0.7, SQLx |
-| Database | PostgreSQL 16 |
+| Database | PostgreSQL 16 (structured app data, users, eBay catalog, encrypted keys, scenarios) |
+| Blob Storage | Docker bind-mounted JPEG blobs (`./data/ebay-images`) + Postgres `BYTEA` fallback |
 | Cache / Sessions | Redis 7 |
 | Frontend runtime | nginx-unprivileged (Alpine, rootless) |
 | Backend runtime | distroless/static (musl-linked, ~2 MB) |

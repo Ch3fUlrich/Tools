@@ -141,6 +141,10 @@ pub fn build_app(
         .route("/api/tools/ebay/price-check", post(crate::api::ebay::price_check_handler))
         .route("/api/tools/ebay/images/{id}/crop", post(crate::api::ebay::crop_temp_image_handler))
         .route(
+            "/api/tools/ebay/images/{id}/rotate",
+            post(crate::api::ebay::rotate_temp_image_handler),
+        )
+        .route(
             "/api/tools/ebay/images/{id}/split",
             post(crate::api::ebay::split_temp_image_handler),
         )

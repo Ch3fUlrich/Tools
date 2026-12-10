@@ -9,6 +9,7 @@ import type {
   ListingFormat,
   ValidationIssue,
 } from '@/lib/types/ebay';
+import { TrashDeleteButton, VerifyCheckboxButton } from './ListingActionButtons';
 import ShippingPicker from './ShippingPicker';
 
 interface ListingTableViewProps {
@@ -19,6 +20,8 @@ interface ListingTableViewProps {
   onQuickSave: (item: EbayItem) => Promise<void>;
   onEdit: (item: EbayItem) => void;
   onDelete: (sku: string) => void;
+  onToggleVerify?: (item: EbayItem) => void;
+  onMaximizeImage?: (item: EbayItem, index: number) => void;
 }
 
 export const ListingTableView: React.FC<ListingTableViewProps> = ({
@@ -29,6 +32,8 @@ export const ListingTableView: React.FC<ListingTableViewProps> = ({
   onQuickSave,
   onEdit,
   onDelete,
+  onToggleVerify,
+  onMaximizeImage,
 }) => {
   const [drafts, setDrafts] = useState<Record<string, EbayItem>>({});
   const [savingSku, setSavingSku] = useState<string | null>(null);
@@ -96,7 +101,16 @@ export const ListingTableView: React.FC<ListingTableViewProps> = ({
               <tr
                 key={item.sku}
                 className="border-b"
-                style={{ borderColor: 'var(--card-border)' }}
+                data-verified={item.verified ? 'true' : 'false'}
+                style={{
+                  borderColor: 'var(--card-border)',
+                  ...(item.verified
+                    ? {
+                        boxShadow: 'inset 4px 0 0 var(--success)',
+                        background: 'rgba(16, 185, 129, 0.06)',
+                      }
+                    : {}),
+                }}
               >
                 <td className="p-2.5" style={{ padding: '0.625rem', width: 64, minWidth: 64 }}>
                   {d.imageUrls[0] ? (
@@ -105,6 +119,7 @@ export const ListingTableView: React.FC<ListingTableViewProps> = ({
                       alt={d.title}
                       width={48}
                       height={48}
+                      onClick={onMaximizeImage ? () => onMaximizeImage(d, 0) : undefined}
                       className="w-12 h-12 rounded-lg object-cover border"
                       style={{
                         width: 48,
@@ -114,6 +129,7 @@ export const ListingTableView: React.FC<ListingTableViewProps> = ({
                         borderRadius: '0.5rem',
                         border: '1px solid var(--card-border)',
                         display: 'block',
+                        cursor: onMaximizeImage ? 'zoom-in' : 'default',
                       }}
                     />
                   ) : (
@@ -238,14 +254,19 @@ export const ListingTableView: React.FC<ListingTableViewProps> = ({
                     >
                       Edit
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => onDelete(item.sku)}
-                      className="remove-btn"
-                      aria-label={`Remove ${item.sku}`}
-                    >
-                      ✖
-                    </button>
+                    {onToggleVerify && (
+                      <VerifyCheckboxButton
+                        sku={item.sku}
+                        verified={Boolean(item.verified)}
+                        onToggle={() => onToggleVerify(item)}
+                        compact
+                      />
+                    )}
+                    <TrashDeleteButton
+                      ariaLabel={`Remove ${item.sku}`}
+                      onDelete={() => onDelete(item.sku)}
+                      compact
+                    />
                   </div>
                 </td>
               </tr>

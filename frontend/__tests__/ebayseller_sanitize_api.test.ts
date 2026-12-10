@@ -124,6 +124,9 @@ describe('ebay API client', () => {
     fetchMock.mockResolvedValueOnce(jsonResp({ id: '2', publicUrl: 'https://x/2' }, 201));
     await ebayApi.cropTempEbayImage('1', { left: 0, top: 0, right: 0.5, bottom: 1 });
 
+    fetchMock.mockResolvedValueOnce(jsonResp({ id: '3', publicUrl: 'https://x/3' }, 201));
+    await ebayApi.rotateTempEbayImage('1', 90, 24);
+
     fetchMock.mockResolvedValueOnce(jsonResp({ images: [] }, 201));
     await ebayApi.splitTempEbayImage('1', 2, 1);
 

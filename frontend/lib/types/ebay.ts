@@ -32,6 +32,7 @@ export interface EbayItem {
   imageUrls: string[];
   shippingService?: string | null;
   shippingCost?: number | null;
+  verified?: boolean;
   listingStatus: ListingStatus;
   ebayItemId: string;
   ebayOfferId: string;
@@ -58,6 +59,7 @@ export interface UpsertEbayItemPayload {
   imageUrls: string[];
   shippingService?: string | null;
   shippingCost?: number | null;
+  verified?: boolean;
 }
 
 export interface ValidationIssue {
@@ -122,6 +124,8 @@ export interface DetectedArticleDraft {
   condition: string;
   conditionDescription: string;
   description: string;
+  categoryId?: string;
+  categoryName?: string;
   categoryQuery: string;
   priceQuery: string;
   estimatedPrice: number;
@@ -129,6 +133,7 @@ export interface DetectedArticleDraft {
   aspects: Record<string, string[]>;
   sourceImageIndex: number;
   cropBox?: [number, number, number, number] | null;
+  rotationDegrees?: number;
 }
 
 export interface EbaySellerSettings {

@@ -9,6 +9,7 @@ import type {
   EbaySellerSettings,
   ValidationIssue,
 } from '@/lib/types/ebay';
+import { TrashDeleteButton, VerifyCheckboxButton } from './ListingActionButtons';
 import ShippingPicker from './ShippingPicker';
 
 interface ListingPreviewCardProps {
@@ -20,6 +21,8 @@ interface ListingPreviewCardProps {
   onDelete: (sku: string) => void;
   onPublishOne?: (sku: string) => void;
   onUpdateShipping?: (item: EbayItem, service: string | null, cost: number | null) => Promise<void>;
+  onToggleVerify?: (item: EbayItem) => void;
+  onMaximizeImage?: (item: EbayItem, index: number) => void;
   publishing?: boolean;
 }
 
@@ -32,6 +35,8 @@ export const ListingPreviewCard: React.FC<ListingPreviewCardProps> = ({
   onDelete,
   onPublishOne,
   onUpdateShipping,
+  onToggleVerify,
+  onMaximizeImage,
   publishing = false,
 }) => {
   const [imgIdx, setImgIdx] = useState(0);
@@ -57,8 +62,15 @@ export const ListingPreviewCard: React.FC<ListingPreviewCardProps> = ({
         justifyContent: 'space-between',
         gap: '0.875rem',
         overflow: 'visible',
+        ...(item.verified
+          ? {
+              border: '2px solid var(--success)',
+              boxShadow: '0 0 0 1px rgba(16, 185, 129, 0.35), 0 8px 24px rgba(16, 185, 129, 0.14)',
+            }
+          : {}),
       }}
       data-testid={`preview-card-${item.sku}`}
+      data-verified={item.verified ? 'true' : 'false'}
     >
       {/* Image Viewer with Carousel */}
       <div className="space-y-3" style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
@@ -81,12 +93,14 @@ export const ListingPreviewCard: React.FC<ListingPreviewCardProps> = ({
             <img
               src={activeUrl}
               alt={item.title}
+              onClick={onMaximizeImage ? () => onMaximizeImage(item, safeIdx) : undefined}
               className="w-full h-full object-contain"
               style={{
                 width: '100%',
                 height: '100%',
                 objectFit: 'contain',
                 display: 'block',
+                cursor: onMaximizeImage ? 'zoom-in' : 'default',
               }}
               loading="lazy"
             />
@@ -195,6 +209,25 @@ export const ListingPreviewCard: React.FC<ListingPreviewCardProps> = ({
                   }}
                 >
                   ›
+                </button>
+              )}
+              {onMaximizeImage && (
+                <button
+                  type="button"
+                  aria-label={`Maximize image for ${item.sku}`}
+                  title="Maximize / Rotate / Crop"
+                  onClick={() => onMaximizeImage(item, safeIdx)}
+                  className="px-2 py-0.5 rounded-full text-xs font-bold cursor-pointer"
+                  style={{
+                    background: 'var(--bg-secondary)',
+                    color: 'var(--fg)',
+                    border: '1px solid var(--card-border)',
+                    padding: '0.15rem 0.45rem',
+                    borderRadius: '9999px',
+                    cursor: 'pointer',
+                  }}
+                >
+                  ⤢
                 </button>
               )}
             </div>
@@ -426,14 +459,17 @@ export const ListingPreviewCard: React.FC<ListingPreviewCardProps> = ({
             Publish
           </button>
         )}
-        <button
-          type="button"
-          aria-label={`Delete ${item.sku}`}
-          onClick={() => onDelete(item.sku)}
-          className="btn-danger py-2 px-3 text-xs font-semibold"
-        >
-          Delete
-        </button>
+        {onToggleVerify && (
+          <VerifyCheckboxButton
+            sku={item.sku}
+            verified={Boolean(item.verified)}
+            onToggle={() => onToggleVerify(item)}
+          />
+        )}
+        <TrashDeleteButton
+          ariaLabel={`Delete ${item.sku}`}
+          onDelete={() => onDelete(item.sku)}
+        />
       </div>
     </article>
   );

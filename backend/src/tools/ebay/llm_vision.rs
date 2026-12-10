@@ -79,6 +79,10 @@ pub struct DetectedArticleDraft {
     #[serde(default)]
     pub description: String,
     #[serde(default)]
+    pub category_id: String,
+    #[serde(default)]
+    pub category_name: String,
+    #[serde(default)]
     pub category_query: String,
     #[serde(default)]
     pub price_query: String,
@@ -92,6 +96,8 @@ pub struct DetectedArticleDraft {
     pub source_image_index: usize,
     #[serde(default)]
     pub crop_box: Option<[f64; 4]>,
+    #[serde(default)]
+    pub rotation_degrees: i32,
 }
 
 fn default_condition() -> String {
@@ -165,8 +171,9 @@ pub async fn analyze_images_with_llm<H: LlmHttp>(
         Respond ONLY with valid JSON matching: {{\"articles\":[{{\"sku\":\"BRAND-MODEL-VARIANT\",\"title\":\"max 80 chars SEO title in {lang_label}\",\
         \"titleEn\":\"English title\",\"brand\":\"...\",\"model\":\"...\",\"condition\":\"USED_EXCELLENT|USED_GOOD|LIKE_NEW|NEW|NEW_OTHER|FOR_PARTS_OR_NOT_WORKING\",\
         \"conditionDescription\":\"honest note on visible wear\",\"description\":\"<p>Clean HTML listing description mentioning brand, model, condition, included accessories, and any flaws</p>\",\
-        \"categoryQuery\":\"short eBay category search query\",\"priceQuery\":\"short 2-5 word search query for price check\",\"estimatedPrice\":19.99,\
-        \"suggestedStartPrice\":9.99,\"aspects\":{{\"Marke\":[\"...\"]}},\"sourceImageIndex\":0,\"cropBox\":[0.0,0.0,1.0,1.0]}}]}}. \
+        \"categoryId\":\"best guess eBay leaf category ID or empty string\",\"categoryQuery\":\"short eBay category search query\",\"priceQuery\":\"short 2-5 word search query for price check\",\"estimatedPrice\":19.99,\
+        \"suggestedStartPrice\":9.99,\"aspects\":{{\"Marke\":[\"...\"]}},\"sourceImageIndex\":0,\"cropBox\":[0.0,0.0,1.0,1.0],\"rotationDegrees\":0}}]}}. \
+        If an image is rotated sideways or upside down, set rotationDegrees to 90, 180, or 270 (clockwise degrees needed to make it upright; otherwise 0). \
         If multiple distinct articles appear in one image, emit one object per article with accurate fractional cropBox [left,top,right,bottom] in 0..1. \
         Keep titles <= 80 characters and no ALL CAPS."
     );
@@ -222,6 +229,13 @@ pub async fn analyze_images_with_llm<H: LlmHttp>(
             a.sku = "ITEM-DETECTED".to_string();
         }
         a.sku = a.sku.trim().to_ascii_uppercase().replace(' ', "-");
+        let norm_rot = a.rotation_degrees.rem_euclid(360);
+        a.rotation_degrees = match norm_rot {
+            45..=134 => 90,
+            135..=224 => 180,
+            225..=314 => 270,
+            _ => 0,
+        };
     }
     Ok(articles)
 }

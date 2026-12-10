@@ -16,11 +16,11 @@ use crate::tools::ebay::{
         ReqwestEbayClient,
     },
     images::{
-        crop_image, inspect_image, prepare_jpeg, split_grid, validate_external_image_url,
-        DEFAULT_MAX_EDGE_PX,
+        crop_image, inspect_image, prepare_jpeg, rotate_image, split_grid,
+        validate_external_image_url, DEFAULT_MAX_EDGE_PX,
     },
     llm_vision::{analyze_images_with_llm, ReqwestLlmClient, VisionImageInput},
-    options::catalogue_for_marketplace,
+    options::{catalogue_for_marketplace, suggest_local_categories},
     validation::{has_errors, skus_with_errors, validate_catalog},
     CategoryRules, EbayItem, EbaySellerConfig, ListingStatus, ValidationLevel,
     DEFAULT_TEMP_IMAGE_TTL_HOURS,
@@ -97,6 +97,7 @@ fn row_to_item(row: &sqlx::postgres::PgRow) -> EbayItem {
             .flatten()
             .filter(|s| !s.trim().is_empty()),
         shipping_cost: row.try_get::<Option<f64>, _>("shipping_cost").ok().flatten(),
+        verified: row.try_get::<bool, _>("verified").unwrap_or(false),
         listing_status: ListingStatus::from_db(
             &row.try_get::<String, _>("listing_status").unwrap_or_default(),
         ),
@@ -112,7 +113,7 @@ async fn load_user_items(pool: &PgPool, user_id: Uuid) -> Result<Vec<EbayItem>, 
         "SELECT sku, title, title_en, category_id, price::float8 AS price, \
          start_price::float8 AS start_price, listing_format, quantity, condition, \
          condition_description, brand, model, aspects, description, images, image_urls, \
-         shipping_service, shipping_cost::float8 AS shipping_cost, \
+         shipping_service, shipping_cost::float8 AS shipping_cost, verified, \
          listing_status, ebay_item_id, ebay_offer_id, status_message, reported_at \
          FROM ebay_items WHERE user_id = $1 ORDER BY updated_at DESC, sku ASC",
     )
@@ -258,8 +259,8 @@ async fn upsert_item_db(pool: &PgPool, user_id: Uuid, item: &EbayItem) -> Result
         "INSERT INTO ebay_items (user_id, sku, title, title_en, category_id, price, start_price, \
          listing_format, quantity, condition, condition_description, brand, model, aspects, \
          description, images, image_urls, listing_status, ebay_item_id, ebay_offer_id, status_message, \
-         shipping_service, shipping_cost, updated_at) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, now()) \
+         shipping_service, shipping_cost, verified, updated_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, now()) \
          ON CONFLICT (user_id, sku) DO UPDATE SET \
          title = EXCLUDED.title, title_en = EXCLUDED.title_en, category_id = EXCLUDED.category_id, \
          price = EXCLUDED.price, start_price = EXCLUDED.start_price, listing_format = EXCLUDED.listing_format, \
@@ -267,7 +268,7 @@ async fn upsert_item_db(pool: &PgPool, user_id: Uuid, item: &EbayItem) -> Result
          condition_description = EXCLUDED.condition_description, brand = EXCLUDED.brand, model = EXCLUDED.model, \
          aspects = EXCLUDED.aspects, description = EXCLUDED.description, images = EXCLUDED.images, \
          image_urls = EXCLUDED.image_urls, shipping_service = EXCLUDED.shipping_service, \
-         shipping_cost = EXCLUDED.shipping_cost, updated_at = now()",
+         shipping_cost = EXCLUDED.shipping_cost, verified = EXCLUDED.verified, updated_at = now()",
     )
     .bind(user_id)
     .bind(&item.sku)
@@ -292,6 +293,7 @@ async fn upsert_item_db(pool: &PgPool, user_id: Uuid, item: &EbayItem) -> Result
     .bind(&item.status_message)
     .bind(&item.shipping_service)
     .bind(item.shipping_cost)
+    .bind(item.verified)
     .execute(pool)
     .await?;
     Ok(())
@@ -335,6 +337,8 @@ pub struct UpsertItemRequest {
     pub shipping_service: Option<String>,
     #[serde(default)]
     pub shipping_cost: Option<f64>,
+    #[serde(default)]
+    pub verified: bool,
 }
 
 fn default_format() -> String {
@@ -381,6 +385,7 @@ fn req_to_item(sku: String, req: UpsertItemRequest) -> Result<EbayItem, String> 
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty()),
         shipping_cost: req.shipping_cost.map(|c| c.max(0.0)),
+        verified: req.verified,
         listing_status: ListingStatus::Pending,
         ebay_item_id: String::new(),
         ebay_offer_id: String::new(),
@@ -857,16 +862,20 @@ pub async fn search_categories_handler(
         Err(_) => return internal(),
     };
     let http = ReqwestEbayClient::new();
-    let token = match fetch_app_token(&http, &cfg).await {
-        Ok(t) => t,
-        Err(msg) => return bad_request(msg),
-    };
-    match find_categories(&http, &cfg, &token, params.q.trim()).await {
-        Ok(suggestions) => {
-            (StatusCode::OK, Json(json!({ "suggestions": suggestions }))).into_response()
+    let q_trimmed = params.q.trim();
+    if let Ok(token) = fetch_app_token(&http, &cfg).await {
+        if let Ok(suggestions) = find_categories(&http, &cfg, &token, q_trimmed).await {
+            if !suggestions.is_empty() {
+                return (
+                    StatusCode::OK,
+                    Json(json!({ "suggestions": suggestions, "source": "ebay" })),
+                )
+                    .into_response();
+            }
         }
-        Err(msg) => bad_request(msg),
     }
+    let local = suggest_local_categories(q_trimmed, &cfg.marketplace_id);
+    (StatusCode::OK, Json(json!({ "suggestions": local, "source": "local" }))).into_response()
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -990,7 +999,7 @@ pub async fn analyze_handler(
     let mut inputs = Vec::new();
     for img_id in &req.temp_image_ids {
         let row = sqlx::query(
-            "SELECT bytes FROM ebay_temp_images WHERE id = $1 AND user_id = $2 AND expires_at > now()",
+            "SELECT storage_path, bytes FROM ebay_temp_images WHERE id = $1 AND user_id = $2 AND expires_at > now()",
         )
         .bind(img_id)
         .bind(user.id)
@@ -998,7 +1007,10 @@ pub async fn analyze_handler(
         .await;
         match row {
             Ok(Some(r)) => {
-                if let Ok(bytes) = r.try_get::<Vec<u8>, _>("bytes") {
+                let sp: Option<String> = r.try_get("storage_path").ok().flatten();
+                let db_bytes: Vec<u8> = r.try_get("bytes").unwrap_or_default();
+                let bytes = read_blob_bytes(sp.as_deref(), db_bytes);
+                if !bytes.is_empty() {
                     inputs.push(VisionImageInput::JpegBytes(bytes));
                 }
             }
@@ -1033,7 +1045,42 @@ pub async fn analyze_handler(
     )
     .await
     {
-        Ok(articles) => (StatusCode::OK, Json(json!({ "articles": articles }))).into_response(),
+        Ok(mut articles) => {
+            let ebay_http = ReqwestEbayClient::new();
+            let app_token = fetch_app_token(&ebay_http, &cfg).await.ok();
+            for draft in &mut articles {
+                let query = if !draft.category_query.trim().is_empty() {
+                    draft.category_query.trim().to_string()
+                } else {
+                    format!("{} {} {}", draft.title, draft.brand, draft.model)
+                };
+                if draft.category_id.trim().is_empty() || draft.category_name.trim().is_empty() {
+                    let mut resolved = None;
+                    if let Some(ref token) = app_token {
+                        if let Ok(sugs) = find_categories(&ebay_http, &cfg, token, &query).await {
+                            resolved = sugs.into_iter().next();
+                        }
+                    }
+                    if resolved.is_none() {
+                        resolved = suggest_local_categories(
+                            &format!("{} {} {}", query, draft.title, draft.brand),
+                            &cfg.marketplace_id,
+                        )
+                        .into_iter()
+                        .next();
+                    }
+                    if let Some(best) = resolved {
+                        if draft.category_id.trim().is_empty() {
+                            draft.category_id = best.category_id;
+                        }
+                        if draft.category_name.trim().is_empty() {
+                            draft.category_name = best.category_name;
+                        }
+                    }
+                }
+            }
+            (StatusCode::OK, Json(json!({ "articles": articles }))).into_response()
+        }
         Err(msg) => bad_request(msg),
     }
 }
@@ -1097,9 +1144,8 @@ async fn store_temp_image(
     ttl_hours: i64,
     max_edge: u32,
 ) -> Result<Value, (StatusCode, String)> {
-    // Lazy cleanup of expired temporary images
-    let _ =
-        sqlx::query("DELETE FROM ebay_temp_images WHERE expires_at <= now()").execute(pool).await;
+    // Lazy cleanup of expired temporary images (Postgres rows + disk blobs)
+    cleanup_expired_temp_images(pool).await;
 
     let orig_info = inspect_image(raw_bytes).map_err(|m| (StatusCode::BAD_REQUEST, m))?;
     let processed = prepare_jpeg(raw_bytes, max_edge).map_err(|m| (StatusCode::BAD_REQUEST, m))?;
@@ -1114,9 +1160,28 @@ async fn store_temp_image(
         .collect::<String>();
     let final_name = if clean_name.is_empty() { "image.jpg".to_string() } else { clean_name };
 
+    let mut storage_path: Option<String> = None;
+    let mut db_bytes: Vec<u8> = processed.bytes.clone();
+    if let Some(dir) = image_storage_dir() {
+        let rel = format!("{token}.jpg");
+        if let Some(full) = safe_blob_path(&dir, &rel) {
+            if let Err(e) =
+                std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&full, &processed.bytes))
+            {
+                tracing::warn!(
+                    "Disk blob write failed for {:?}, falling back to Postgres BYTEA: {e}",
+                    full
+                );
+            } else {
+                storage_path = Some(rel);
+                db_bytes = Vec::new();
+            }
+        }
+    }
+
     sqlx::query(
-        "INSERT INTO ebay_temp_images (id, user_id, public_token, filename, content_type, width, height, bytes, expires_at) \
-         VALUES ($1, $2, $3, $4, 'image/jpeg', $5, $6, $7, $8)",
+        "INSERT INTO ebay_temp_images (id, user_id, public_token, filename, content_type, width, height, bytes, storage_path, expires_at) \
+         VALUES ($1, $2, $3, $4, 'image/jpeg', $5, $6, $7, $8, $9)",
     )
     .bind(id)
     .bind(user_id)
@@ -1124,11 +1189,13 @@ async fn store_temp_image(
     .bind(&final_name)
     .bind(processed.width as i32)
     .bind(processed.height as i32)
-    .bind(&processed.bytes)
+    .bind(&db_bytes)
+    .bind(&storage_path)
     .bind(expires_at)
     .execute(pool)
     .await
     .map_err(|e| {
+        remove_blob_file(storage_path.as_deref());
         tracing::error!("store_temp_image insert failed: {e}");
         (StatusCode::INTERNAL_SERVER_ERROR, "internal".to_string())
     })?;
@@ -1144,6 +1211,58 @@ async fn store_temp_image(
         "publicUrl": build_public_image_url(headers, &token),
         "expiresAt": expires_at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
     }))
+}
+
+fn image_storage_dir() -> Option<std::path::PathBuf> {
+    std::env::var("EBAY_IMAGE_STORAGE_DIR")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .map(std::path::PathBuf::from)
+}
+
+fn safe_blob_path(dir: &std::path::Path, rel: &str) -> Option<std::path::PathBuf> {
+    let trimmed = rel.trim();
+    if trimmed.is_empty()
+        || trimmed.contains("..")
+        || trimmed.contains('/')
+        || trimmed.contains('\\')
+    {
+        return None;
+    }
+    Some(dir.join(trimmed))
+}
+
+fn read_blob_bytes(storage_path: Option<&str>, db_bytes: Vec<u8>) -> Vec<u8> {
+    if let (Some(rel), Some(dir)) = (storage_path, image_storage_dir()) {
+        if let Some(full) = safe_blob_path(&dir, rel) {
+            if let Ok(disk_bytes) = std::fs::read(&full) {
+                return disk_bytes;
+            }
+        }
+    }
+    db_bytes
+}
+
+fn remove_blob_file(storage_path: Option<&str>) {
+    if let (Some(rel), Some(dir)) = (storage_path, image_storage_dir()) {
+        if let Some(full) = safe_blob_path(&dir, rel) {
+            let _ = std::fs::remove_file(full);
+        }
+    }
+}
+
+async fn cleanup_expired_temp_images(pool: &PgPool) {
+    if let Ok(rows) =
+        sqlx::query("DELETE FROM ebay_temp_images WHERE expires_at <= now() RETURNING storage_path")
+            .fetch_all(pool)
+            .await
+    {
+        for r in rows {
+            let rel: Option<String> = r.try_get("storage_path").ok().flatten();
+            remove_blob_file(rel.as_deref());
+        }
+    }
 }
 
 pub async fn upload_temp_image(
@@ -1242,31 +1361,56 @@ pub struct CropRequest {
     pub ttl_hours: Option<i64>,
 }
 
+async fn load_temp_image_by_id_or_token(
+    pool: &PgPool,
+    user_id: Uuid,
+    id_or_token: &str,
+    default_name: &str,
+) -> Result<Option<(String, Vec<u8>)>, sqlx::Error> {
+    let row = if let Ok(uuid) = Uuid::parse_str(id_or_token.trim()) {
+        sqlx::query(
+            "SELECT filename, storage_path, bytes FROM ebay_temp_images WHERE id = $1 AND user_id = $2 AND expires_at > now()",
+        )
+        .bind(uuid)
+        .bind(user_id)
+        .fetch_optional(pool)
+        .await?
+    } else {
+        sqlx::query(
+            "SELECT filename, storage_path, bytes FROM ebay_temp_images WHERE public_token = $1 AND user_id = $2 AND expires_at > now()",
+        )
+        .bind(id_or_token.trim())
+        .bind(user_id)
+        .fetch_optional(pool)
+        .await?
+    };
+
+    Ok(row.map(|r| {
+        let sp: Option<String> = r.try_get("storage_path").ok().flatten();
+        let db_bytes: Vec<u8> = r.try_get("bytes").unwrap_or_default();
+        (
+            r.try_get("filename").unwrap_or_else(|_| default_name.to_string()),
+            read_blob_bytes(sp.as_deref(), db_bytes),
+        )
+    }))
+}
+
 pub async fn crop_temp_image_handler(
     AuthenticatedUser(user): AuthenticatedUser,
     Extension(pool): Extension<Arc<PgPool>>,
     headers: HeaderMap,
-    Path(id): Path<Uuid>,
+    Path(id_or_token): Path<String>,
     Json(req): Json<CropRequest>,
 ) -> impl IntoResponse {
-    let row = sqlx::query(
-        "SELECT filename, bytes FROM ebay_temp_images WHERE id = $1 AND user_id = $2 AND expires_at > now()",
-    )
-    .bind(id)
-    .bind(user.id)
-    .fetch_optional(&*pool)
-    .await;
-    let (filename, bytes): (String, Vec<u8>) = match row {
-        Ok(Some(r)) => (
-            r.try_get("filename").unwrap_or_else(|_| "crop.jpg".to_string()),
-            r.try_get("bytes").unwrap_or_default(),
-        ),
-        Ok(None) => return not_found("Image not found or expired"),
-        Err(e) => {
-            tracing::error!("crop_temp_image_handler query failed: {e}");
-            return internal();
-        }
-    };
+    let (filename, bytes) =
+        match load_temp_image_by_id_or_token(&pool, user.id, &id_or_token, "crop.jpg").await {
+            Ok(Some(pair)) => pair,
+            Ok(None) => return not_found("Image not found or expired"),
+            Err(e) => {
+                tracing::error!("crop_temp_image_handler query failed: {e}");
+                return internal();
+            }
+        };
 
     let cropped = match crop_image(
         &bytes,
@@ -1286,6 +1430,56 @@ pub async fn crop_temp_image_handler(
         user.id,
         format!("crop_{filename}"),
         &cropped.bytes,
+        req.ttl_hours.unwrap_or(DEFAULT_TEMP_IMAGE_TTL_HOURS),
+        req.max_edge.unwrap_or(DEFAULT_MAX_EDGE_PX),
+    )
+    .await
+    {
+        Ok(val) => (StatusCode::CREATED, Json(val)).into_response(),
+        Err((status, msg)) => (status, Json(json!({ "error": msg }))).into_response(),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RotateRequest {
+    pub degrees: i32,
+    #[serde(default)]
+    pub max_edge: Option<u32>,
+    #[serde(default)]
+    pub ttl_hours: Option<i64>,
+}
+
+pub async fn rotate_temp_image_handler(
+    AuthenticatedUser(user): AuthenticatedUser,
+    Extension(pool): Extension<Arc<PgPool>>,
+    headers: HeaderMap,
+    Path(id_or_token): Path<String>,
+    Json(req): Json<RotateRequest>,
+) -> impl IntoResponse {
+    let (filename, bytes) =
+        match load_temp_image_by_id_or_token(&pool, user.id, &id_or_token, "rotated.jpg").await {
+            Ok(Some(pair)) => pair,
+            Ok(None) => return not_found("Image not found or expired"),
+            Err(e) => {
+                tracing::error!("rotate_temp_image_handler query failed: {e}");
+                return internal();
+            }
+        };
+
+    let rotated =
+        match rotate_image(&bytes, req.degrees, req.max_edge.unwrap_or(DEFAULT_MAX_EDGE_PX)) {
+            Ok(r) => r,
+            Err(msg) => return bad_request(msg),
+        };
+
+    let base_name = filename.trim_start_matches("rot_");
+    match store_temp_image(
+        &pool,
+        &headers,
+        user.id,
+        format!("rot_{base_name}"),
+        &rotated.bytes,
         req.ttl_hours.unwrap_or(DEFAULT_TEMP_IMAGE_TTL_HOURS),
         req.max_edge.unwrap_or(DEFAULT_MAX_EDGE_PX),
     )
@@ -1320,17 +1514,21 @@ pub async fn split_temp_image_handler(
     Json(req): Json<SplitRequest>,
 ) -> impl IntoResponse {
     let row = sqlx::query(
-        "SELECT filename, bytes FROM ebay_temp_images WHERE id = $1 AND user_id = $2 AND expires_at > now()",
+        "SELECT filename, storage_path, bytes FROM ebay_temp_images WHERE id = $1 AND user_id = $2 AND expires_at > now()",
     )
     .bind(id)
     .bind(user.id)
     .fetch_optional(&*pool)
     .await;
     let (filename, bytes): (String, Vec<u8>) = match row {
-        Ok(Some(r)) => (
-            r.try_get("filename").unwrap_or_else(|_| "split.jpg".to_string()),
-            r.try_get("bytes").unwrap_or_default(),
-        ),
+        Ok(Some(r)) => {
+            let sp: Option<String> = r.try_get("storage_path").ok().flatten();
+            let db_bytes: Vec<u8> = r.try_get("bytes").unwrap_or_default();
+            (
+                r.try_get("filename").unwrap_or_else(|_| "split.jpg".to_string()),
+                read_blob_bytes(sp.as_deref(), db_bytes),
+            )
+        }
         Ok(None) => return not_found("Image not found or expired"),
         Err(e) => {
             tracing::error!("split_temp_image_handler query failed: {e}");
@@ -1375,7 +1573,7 @@ pub async fn list_temp_images_handler(
     headers: HeaderMap,
 ) -> impl IntoResponse {
     let rows = sqlx::query(
-        "SELECT id, public_token, filename, width, height, octet_length(bytes) AS size_bytes, expires_at \
+        "SELECT id, public_token, filename, width, height, storage_path, octet_length(bytes) AS size_bytes, expires_at \
          FROM ebay_temp_images WHERE user_id = $1 AND expires_at > now() ORDER BY created_at DESC",
     )
     .bind(user.id)
@@ -1383,17 +1581,33 @@ pub async fn list_temp_images_handler(
     .await;
     match rows {
         Ok(list) => {
+            let storage_dir = image_storage_dir();
             let images: Vec<Value> = list
                 .iter()
                 .map(|r| {
                     let token: String = r.try_get("public_token").unwrap_or_default();
+                    let db_size: i64 =
+                        r.try_get::<i32, _>("size_bytes").map(|v| v as i64).unwrap_or(0);
+                    let size_bytes = if db_size > 0 {
+                        db_size
+                    } else if let (Some(ref dir), Some(rel)) = (
+                        &storage_dir,
+                        r.try_get::<Option<String>, _>("storage_path").ok().flatten(),
+                    ) {
+                        safe_blob_path(dir, &rel)
+                            .and_then(|p| std::fs::metadata(p).ok())
+                            .map(|m| m.len() as i64)
+                            .unwrap_or(0)
+                    } else {
+                        0
+                    };
                     json!({
                         "id": r.try_get::<Uuid, _>("id").unwrap_or_default().to_string(),
                         "token": token,
                         "filename": r.try_get::<String, _>("filename").unwrap_or_default(),
                         "width": r.try_get::<i32, _>("width").unwrap_or(0),
                         "height": r.try_get::<i32, _>("height").unwrap_or(0),
-                        "bytes": r.try_get::<i32, _>("size_bytes").unwrap_or(0),
+                        "bytes": size_bytes,
                         "publicUrl": build_public_image_url(&headers, &token),
                         "expiresAt": r.try_get::<chrono::DateTime<chrono::Utc>, _>("expires_at")
                             .map(|t| t.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
@@ -1415,16 +1629,20 @@ pub async fn delete_temp_image_handler(
     Extension(pool): Extension<Arc<PgPool>>,
     Path(id): Path<Uuid>,
 ) -> impl IntoResponse {
-    match sqlx::query("DELETE FROM ebay_temp_images WHERE id = $1 AND user_id = $2")
-        .bind(id)
-        .bind(user.id)
-        .execute(&*pool)
-        .await
+    match sqlx::query(
+        "DELETE FROM ebay_temp_images WHERE id = $1 AND user_id = $2 RETURNING storage_path",
+    )
+    .bind(id)
+    .bind(user.id)
+    .fetch_optional(&*pool)
+    .await
     {
-        Ok(res) if res.rows_affected() > 0 => {
+        Ok(Some(row)) => {
+            let rel: Option<String> = row.try_get("storage_path").ok().flatten();
+            remove_blob_file(rel.as_deref());
             (StatusCode::OK, Json(json!({ "deleted": true }))).into_response()
         }
-        Ok(_) => not_found("Image not found"),
+        Ok(None) => not_found("Image not found"),
         Err(e) => {
             tracing::error!("delete_temp_image_handler failed: {e}");
             internal()
@@ -1438,7 +1656,7 @@ pub async fn serve_public_temp_image(
     Path(token): Path<String>,
 ) -> impl IntoResponse {
     let row = sqlx::query(
-        "SELECT content_type, bytes FROM ebay_temp_images WHERE public_token = $1 AND expires_at > now()",
+        "SELECT content_type, storage_path, bytes FROM ebay_temp_images WHERE public_token = $1 AND expires_at > now()",
     )
     .bind(&token)
     .fetch_optional(&*pool)
@@ -1448,7 +1666,12 @@ pub async fn serve_public_temp_image(
         Ok(Some(r)) => {
             let content_type: String =
                 r.try_get("content_type").unwrap_or_else(|_| "image/jpeg".to_string());
-            let bytes: Vec<u8> = r.try_get("bytes").unwrap_or_default();
+            let sp: Option<String> = r.try_get("storage_path").ok().flatten();
+            let db_bytes: Vec<u8> = r.try_get("bytes").unwrap_or_default();
+            let bytes = read_blob_bytes(sp.as_deref(), db_bytes);
+            if bytes.is_empty() {
+                return not_found("Image blob missing");
+            }
             (
                 StatusCode::OK,
                 [
@@ -2047,7 +2270,7 @@ pub async fn agent_guide_handler() -> impl IntoResponse {
                 "options": "GET /api/tools/ebay/options?marketplace=EBAY_DE",
                 "items": "GET|POST /api/tools/ebay/items, PUT|DELETE /api/tools/ebay/items/{sku}",
                 "importExportJson": "POST /api/tools/ebay/items/import-json, GET /api/tools/ebay/items/export-json",
-                "images": "GET|POST /api/tools/ebay/images, POST /api/tools/ebay/images/{id}/crop, POST /api/tools/ebay/images/{id}/split, GET /api/tools/ebay/images/{token}, DELETE /api/tools/ebay/images/{id}",
+                "images": "GET|POST /api/tools/ebay/images, POST /api/tools/ebay/images/{id}/crop, POST /api/tools/ebay/images/{id}/rotate, POST /api/tools/ebay/images/{id}/split, GET /api/tools/ebay/images/{token}, DELETE /api/tools/ebay/images/{id}",
                 "analyze": "POST /api/tools/ebay/analyze",
                 "research": "GET /api/tools/ebay/categories/search?q=..., GET /api/tools/ebay/categories/{id}/rules, POST /api/tools/ebay/price-check",
                 "validateExportPublish": "POST /api/tools/ebay/validate, POST /api/tools/ebay/export-csv, POST /api/tools/ebay/import-results, POST /api/tools/ebay/publish",

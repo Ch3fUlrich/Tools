@@ -6,12 +6,14 @@ import { createPortal } from 'react-dom';
 import {
   getEbayCategoryRules,
   priceCheckEbay,
+  rotateTempEbayImage,
   searchEbayCategories,
   uploadTempEbayImage,
 } from '@/lib/api/client';
 import ErrorAlert from '@/components/ui/ErrorAlert';
 import { DEFAULT_EBAY_OPTIONS } from '@/lib/ebayOptions';
 import { sanitizeListingHtml } from '@/lib/sanitizeHtml';
+import ImageLightboxModal, { extractTempImageToken } from './ImageLightboxModal';
 import type {
   CategoryRules,
   CategorySuggestion,
@@ -82,6 +84,8 @@ export const ListingEditorModal: React.FC<ListingEditorModalProps> = ({
   const [uploading, setUploading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
+  const [rotatingIdx, setRotatingIdx] = useState<number | null>(null);
 
   const activeRules = rulesByCat[categoryId];
 
@@ -96,13 +100,36 @@ export const ListingEditorModal: React.FC<ListingEditorModalProps> = ({
   }, [onClose]);
 
   const handleCategorySearch = async () => {
-    if (!catQuery.trim()) return;
+    const query = (catQuery.trim() || title.trim() || brand.trim());
+    if (!query) return;
     setError(null);
     try {
-      const res = await searchEbayCategories(catQuery.trim());
+      const res = await searchEbayCategories(query);
       setCatResults(res.suggestions);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Category search failed');
+    }
+  };
+
+  const handleAutoCategory = async () => {
+    const query = (catQuery.trim() || [title, brand, model].filter(Boolean).join(' ').trim());
+    if (!query) {
+      setError('Enter a title or brand first so a category can be detected.');
+      return;
+    }
+    setError(null);
+    try {
+      const res = await searchEbayCategories(query);
+      setCatResults(res.suggestions);
+      if (res.suggestions.length > 0) {
+        const bestId = res.suggestions[0].categoryId;
+        setCategoryId(bestId);
+        void handleFetchRules(bestId);
+      } else {
+        setError('No matching eBay category suggestion found.');
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Auto category lookup failed');
     }
   };
 
@@ -190,6 +217,7 @@ export const ListingEditorModal: React.FC<ListingEditorModalProps> = ({
           imageUrls: urls,
           shippingService,
           shippingCost,
+          verified: initialItem?.verified ?? false,
         },
         isNew
       );
@@ -308,6 +336,14 @@ export const ListingEditorModal: React.FC<ListingEditorModalProps> = ({
                   onChange={(e) => setCategoryId(e.target.value)}
                   className="form-input h-11 flex-1"
                 />
+                <button
+                  type="button"
+                  onClick={() => handleAutoCategory()}
+                  className="btn-ghost px-3 text-xs font-semibold"
+                  title="Suggest best matching eBay category from title/brand"
+                >
+                  Auto
+                </button>
                 <button
                   type="button"
                   onClick={() => handleFetchRules(categoryId)}
@@ -676,63 +712,144 @@ export const ListingEditorModal: React.FC<ListingEditorModalProps> = ({
                 .filter(Boolean);
               if (parsedUrls.length === 0) return null;
               return (
-                <div
-                  data-testid="editor-photo-gallery"
-                  style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}
-                >
-                  {parsedUrls.map((url, idx) => (
-                    <div
-                      key={`${url}-${idx}`}
-                      style={{
-                        display: 'flex',
-                        flexDirection: 'column',
-                        alignItems: 'center',
-                        gap: '0.25rem',
-                        padding: '0.35rem',
-                        borderRadius: '0.5rem',
-                        border: idx === 0 ? '1px solid var(--accent)' : '1px solid var(--card-border)',
-                        background: 'var(--input-bg)',
-                        width: 78,
-                      }}
-                    >
-                      <img
-                        src={url}
-                        alt={`Photo ${idx + 1}`}
-                        width={64}
-                        height={64}
-                        style={{ width: 64, height: 64, objectFit: 'cover', borderRadius: '0.35rem', display: 'block' }}
-                      />
-                      <div style={{ display: 'flex', gap: '0.25rem', width: '100%', justifyContent: 'space-between' }}>
-                        {idx === 0 ? (
-                          <span style={{ fontSize: '0.65rem', fontWeight: 700, color: 'var(--accent)' }}>
-                            #1 Main
-                          </span>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const reordered = [url, ...parsedUrls.filter((_, i) => i !== idx)];
-                              setImageUrlsText(reordered.join('\n'));
-                            }}
-                            style={{ fontSize: '0.65rem', color: 'var(--fg)', cursor: 'pointer', background: 'none', border: 'none', padding: 0 }}
-                          >
-                            Make #1
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          aria-label={`Remove photo ${idx + 1}`}
-                          onClick={() =>
-                            setImageUrlsText(parsedUrls.filter((_, i) => i !== idx).join('\n'))
-                          }
-                          style={{ fontSize: '0.65rem', color: 'var(--error)', cursor: 'pointer', background: 'none', border: 'none', padding: 0 }}
+                <>
+                  <div
+                    data-testid="editor-photo-gallery"
+                    style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}
+                  >
+                    {parsedUrls.map((url, idx) => {
+                      const tok = extractTempImageToken(url);
+                      return (
+                        <div
+                          key={`${url}-${idx}`}
+                          style={{
+                            display: 'flex',
+                            flexDirection: 'column',
+                            alignItems: 'center',
+                            gap: '0.25rem',
+                            padding: '0.35rem',
+                            borderRadius: '0.5rem',
+                            border: idx === 0 ? '1px solid var(--accent)' : '1px solid var(--card-border)',
+                            background: 'var(--input-bg)',
+                            width: 84,
+                          }}
                         >
-                          ✕
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
+                          <div style={{ position: 'relative', width: 68, height: 68 }}>
+                            <img
+                              src={url}
+                              alt={`Photo ${idx + 1}`}
+                              width={68}
+                              height={68}
+                              onClick={() => setLightboxIdx(idx)}
+                              style={{
+                                width: 68,
+                                height: 68,
+                                objectFit: 'cover',
+                                borderRadius: '0.35rem',
+                                display: 'block',
+                                cursor: 'zoom-in',
+                              }}
+                            />
+                            <button
+                              type="button"
+                              aria-label={`Maximize photo ${idx + 1}`}
+                              onClick={() => setLightboxIdx(idx)}
+                              style={{
+                                position: 'absolute',
+                                top: 2,
+                                right: 2,
+                                padding: '0 4px',
+                                borderRadius: '0.25rem',
+                                background: 'rgba(15,23,42,0.75)',
+                                color: '#fff',
+                                border: 'none',
+                                fontSize: '0.65rem',
+                                cursor: 'pointer',
+                              }}
+                            >
+                              ⤢
+                            </button>
+                          </div>
+                          <div style={{ display: 'flex', gap: '0.2rem', width: '100%', justifyContent: 'space-between', alignItems: 'center' }}>
+                            {idx === 0 ? (
+                              <span style={{ fontSize: '0.62rem', fontWeight: 700, color: 'var(--accent)' }}>
+                                #1 Main
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const reordered = [url, ...parsedUrls.filter((_, i) => i !== idx)];
+                                  setImageUrlsText(reordered.join('\n'));
+                                }}
+                                style={{ fontSize: '0.62rem', color: 'var(--fg)', cursor: 'pointer', background: 'none', border: 'none', padding: 0 }}
+                              >
+                                Make #1
+                              </button>
+                            )}
+                            {tok && (
+                              <button
+                                type="button"
+                                disabled={rotatingIdx !== null}
+                                aria-label={`Rotate photo ${idx + 1}`}
+                                title="Rotate 90° clockwise"
+                                onClick={async () => {
+                                  setRotatingIdx(idx);
+                                  try {
+                                    const rot = await rotateTempEbayImage(tok, 90);
+                                    setImageUrlsText((prev) =>
+                                      prev
+                                        .split('\n')
+                                        .map((s) => s.trim())
+                                        .filter(Boolean)
+                                        .map((u, i) => (i === idx ? rot.publicUrl : u))
+                                        .join('\n')
+                                    );
+                                  } catch (err) {
+                                    setError(err instanceof Error ? err.message : 'Rotate failed');
+                                  } finally {
+                                    setRotatingIdx(null);
+                                  }
+                                }}
+                                style={{ fontSize: '0.7rem', color: 'var(--fg)', cursor: 'pointer', background: 'none', border: 'none', padding: 0 }}
+                              >
+                                ↻
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              aria-label={`Remove photo ${idx + 1}`}
+                              onClick={() =>
+                                setImageUrlsText(parsedUrls.filter((_, i) => i !== idx).join('\n'))
+                              }
+                              style={{ fontSize: '0.65rem', color: 'var(--error)', cursor: 'pointer', background: 'none', border: 'none', padding: 0 }}
+                            >
+                              ✕
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  {lightboxIdx !== null && (
+                    <ImageLightboxModal
+                      images={parsedUrls}
+                      initialIndex={lightboxIdx}
+                      title={title || sku || 'Photo preview'}
+                      onClose={() => setLightboxIdx(null)}
+                      onReplaceImage={(idx, newUrl) => {
+                        setImageUrlsText((prev) =>
+                          prev
+                            .split('\n')
+                            .map((s) => s.trim())
+                            .filter(Boolean)
+                            .map((u, i) => (i === idx ? newUrl : u))
+                            .join('\n')
+                        );
+                      }}
+                    />
+                  )}
+                </>
               );
             })()}
             <textarea
