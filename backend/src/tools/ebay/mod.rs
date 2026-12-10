@@ -242,6 +242,9 @@ pub struct EbaySellerConfig {
     pub llm_model: String,
     pub llm_api_key: String,
     pub drive_folder_hint: String,
+    pub image_host_provider: String,
+    pub image_host_public_url: String,
+    pub image_host_api_key: String,
 }
 
 impl Default for EbaySellerConfig {
@@ -268,6 +271,9 @@ impl Default for EbaySellerConfig {
             llm_model: "gpt-4o-mini".to_string(),
             llm_api_key: String::new(),
             drive_folder_hint: String::new(),
+            image_host_provider: "local".to_string(),
+            image_host_public_url: String::new(),
+            image_host_api_key: String::new(),
         }
     }
 }

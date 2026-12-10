@@ -1134,4 +1134,84 @@ describe('eBay Seller remaining error & edge branches (>95% coverage)', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Auto$/i }));
     expect(screen.getByText(/Enter a title or brand first/i)).toBeInTheDocument();
   });
+
+  it('normalizes cloud image URLs, adds Drive links in Editor Modal, and saves Public Image Hosting settings', async () => {
+    const { normalizeCloudImageUrl, isLocalhostImageUrl } = await import('@/lib/ebayOptions');
+    expect(
+      normalizeCloudImageUrl(
+        'https://drive.google.com/file/d/1AtpcJnrrTWnzEusnpmpBT83p1I9-h2aw/view?usp=sharing'
+      )
+    ).toBe('https://lh3.googleusercontent.com/d/1AtpcJnrrTWnzEusnpmpBT83p1I9-h2aw');
+    expect(normalizeCloudImageUrl('https://www.dropbox.com/s/abc/photo.jpg?dl=0')).toBe(
+      'https://www.dropbox.com/s/abc/photo.jpg?raw=1'
+    );
+    expect(isLocalhostImageUrl('http://localhost:3002/api/tools/ebay/images/abc')).toBe(true);
+    expect(isLocalhostImageUrl('https://lh3.googleusercontent.com/d/1ABC')).toBe(false);
+
+    render(
+      <TestWrapper>
+        <ListingEditorModal
+          initialItem={{
+            ...baseItem,
+            imageUrls: ['http://localhost:3002/api/tools/ebay/images/tok1'],
+          }}
+          rulesByCat={{}}
+          onSave={vi.fn()}
+          onClose={vi.fn()}
+        />
+      </TestWrapper>
+    );
+
+    expect(screen.getByText(/eBay servers cannot download localhost URLs/i)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Paste Google Drive or cloud image link'), {
+      target: {
+        value: 'https://drive.google.com/file/d/1DRIVEID42/view?usp=sharing',
+      },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /\+ Add Cloud Link/i }));
+    expect(screen.getByLabelText(/Picture Gallery/i)).toHaveValue(
+      'http://localhost:3002/api/tools/ebay/images/tok1\nhttps://lh3.googleusercontent.com/d/1DRIVEID42'
+    );
+
+    vi.mocked(apiClient.updateEbaySettings).mockResolvedValue({
+      ...baseSettings,
+      imageHostProvider: 'imgbb',
+      imageHostPublicUrl: 'https://cdn.example.com',
+      hasImageHostApiKey: true,
+    });
+    vi.mocked(apiClient.listEbayAgentTokens).mockResolvedValue({ tokens: [] });
+
+    render(
+      <TestWrapper>
+        <EbaySettingsPanel
+          settings={{
+            ...baseSettings,
+            imageHostProvider: 'local',
+            imageHostPublicUrl: '',
+            hasImageHostApiKey: true,
+          }}
+          onSettingsUpdated={vi.fn()}
+        />
+      </TestWrapper>
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /ImgBB Cloud Upload/i }));
+    fireEvent.change(screen.getByLabelText(/Public Base URL/i), {
+      target: { value: 'https://cdn.example.com' },
+    });
+    fireEvent.change(screen.getByLabelText(/ImgBB API Key/i), {
+      target: { value: 'imgbb-secret' },
+    });
+    fireEvent.submit(screen.getByRole('button', { name: /Save Encrypted Settings/i }).closest('form')!);
+
+    await waitFor(() =>
+      expect(apiClient.updateEbaySettings).toHaveBeenCalledWith(
+        expect.objectContaining({
+          imageHostProvider: 'imgbb',
+          imageHostPublicUrl: 'https://cdn.example.com',
+          imageHostApiKey: 'imgbb-secret',
+        })
+      )
+    );
+  });
 });

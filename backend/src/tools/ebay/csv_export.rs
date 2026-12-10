@@ -79,7 +79,7 @@ fn is_single_value_aspect(name: &str, rules: Option<&CategoryRules>) -> bool {
         || rules.is_some_and(|r| r.single_value_aspects.iter().any(|s| s == name))
 }
 
-fn effective_aspects(
+pub(crate) fn effective_aspects(
     item: &EbayItem,
     config: &EbaySellerConfig,
     rules: Option<&CategoryRules>,
@@ -585,7 +585,7 @@ mod tests {
             .expect("csv export succeeds");
         assert!(out.csv_content.contains("ShippingService-1:Priority"));
         assert!(out.csv_content.contains("ShippingService-2:Option"));
-        assert!(out.csv_content.contains(",Flat,DE_Sonstige,0.00,1,DE_Pickup,0.00,2,"));
+        assert!(out.csv_content.contains(",Flat,DE_SonstigeDomestic,0.00,1,DE_Pickup,0.00,2,"));
         assert!(out.csv_content.contains(",Flat,DE_DHLPaket,5.49,1,,,,"));
     }
 

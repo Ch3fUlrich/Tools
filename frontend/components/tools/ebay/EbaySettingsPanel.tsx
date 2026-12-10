@@ -80,6 +80,14 @@ export const EbaySettingsPanel: React.FC<EbaySettingsPanelProps> = ({
   );
   const [llmModel, setLlmModel] = useState(settings?.llmModel ?? 'gpt-4o-mini');
   const [llmApiKey, setLlmApiKey] = useState('');
+  const [imageHostProvider, setImageHostProvider] = useState(
+    settings?.imageHostProvider ?? 'local'
+  );
+  const [imageHostPublicUrl, setImageHostPublicUrl] = useState(
+    settings?.imageHostPublicUrl ?? ''
+  );
+  const [imageHostApiKey, setImageHostApiKey] = useState('');
+  const [clearImageHostApiKey, setClearImageHostApiKey] = useState(false);
 
   // OAuth code exchange
   const [authUrl, setAuthUrl] = useState('');
@@ -125,6 +133,10 @@ export const EbaySettingsPanel: React.FC<EbaySettingsPanelProps> = ({
         ebayRedirectUri,
         llmBaseUrl,
         llmModel,
+        imageHostProvider,
+        imageHostPublicUrl: imageHostPublicUrl.trim(),
+        imageHostApiKey: imageHostApiKey.trim() || undefined,
+        clearImageHostApiKey: clearImageHostApiKey || undefined,
         ebayClientId: ebayClientId.trim() || undefined,
         ebayClientSecret: ebayClientSecret.trim() || undefined,
         llmApiKey: llmApiKey.trim() || undefined,
@@ -133,6 +145,8 @@ export const EbaySettingsPanel: React.FC<EbaySettingsPanelProps> = ({
       setEbayClientId('');
       setEbayClientSecret('');
       setLlmApiKey('');
+      setImageHostApiKey('');
+      setClearImageHostApiKey(false);
       setNotice('Settings encrypted and saved.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to save settings');
@@ -566,6 +580,84 @@ export const EbaySettingsPanel: React.FC<EbaySettingsPanelProps> = ({
               </div>
             </div>
           )}
+        </CardSection>
+
+        <CardSection
+          title="Public Image Hosting (Cloud / Public URL for eBay)"
+          gradient="from-emerald-500 to-teal-600"
+        >
+          <p className="text-xs mb-3" style={{ color: 'var(--muted)' }}>
+            eBay servers cannot download <code>http://localhost</code> image links. Choose ImgBB
+            cloud upload (free API key), configure a public reverse-proxy URL (Tunnel / domain), or
+            paste Google Drive / Dropbox share links directly on items.
+          </p>
+          <div className="mb-3">
+            <span className="block text-xs font-medium mb-1">Upload Hosting Mode</span>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.45rem' }}>
+              {[
+                { id: 'local', label: 'Local / Custom Public URL' },
+                { id: 'imgbb', label: 'ImgBB Cloud Upload' },
+                { id: 'drive', label: 'Google Drive / External Links' },
+              ].map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => setImageHostProvider(m.id)}
+                  className={`op-btn ${imageHostProvider === m.id ? 'active' : ''}`}
+                  style={{ padding: '0.4rem 0.7rem', fontSize: '0.78rem' }}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <label htmlFor="set-img-public-url" className="block text-xs font-medium mb-1">
+                Public Base URL (optional Tunnel / Domain)
+              </label>
+              <input
+                id="set-img-public-url"
+                type="url"
+                value={imageHostPublicUrl}
+                onChange={(e) => setImageHostPublicUrl(e.target.value)}
+                placeholder="https://your-public-domain.example"
+                className="form-input h-10 w-full text-xs"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="set-imgbb-key" className="block text-xs font-medium mb-1">
+                ImgBB API Key {settings?.hasImageHostApiKey && !clearImageHostApiKey ? '(Saved ✓)' : ''}
+              </label>
+              <div style={{ display: 'flex', gap: '0.4rem' }}>
+                <input
+                  id="set-imgbb-key"
+                  type="password"
+                  value={imageHostApiKey}
+                  onChange={(e) => {
+                    setImageHostApiKey(e.target.value);
+                    setClearImageHostApiKey(false);
+                  }}
+                  placeholder={imageHostProvider === 'imgbb' ? 'Paste ImgBB API key' : 'Optional for ImgBB mode'}
+                  className="form-input h-10 flex-1 text-xs"
+                />
+                {settings?.hasImageHostApiKey && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setImageHostApiKey('');
+                      setClearImageHostApiKey(true);
+                    }}
+                    className="btn-ghost px-2.5 text-xs"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
         </CardSection>
 
         <button

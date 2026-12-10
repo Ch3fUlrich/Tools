@@ -180,3 +180,44 @@ export const DEFAULT_EBAY_OPTIONS: EbayOptionsCatalogue = {
     { value: 'failed', label: 'Failed' },
   ],
 };
+
+/**
+ * Rewrites Google Drive share links (`drive.google.com/file/d/<ID>/...`, `?id=<ID>`)
+ * into direct HTTPS image URLs (`https://lh3.googleusercontent.com/d/<ID>`) and
+ * Dropbox `dl=0` links into `?raw=1` so eBay can download them cleanly.
+ */
+export function normalizeCloudImageUrl(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    const host = parsed.hostname.toLowerCase();
+    if (host === 'drive.google.com' || host === 'docs.google.com') {
+      const match = parsed.pathname.match(/\/file\/d\/([^/]+)/);
+      if (match?.[1]) {
+        return `https://lh3.googleusercontent.com/d/${match[1]}`;
+      }
+      const id = parsed.searchParams.get('id')?.trim();
+      if (id) {
+        return `https://lh3.googleusercontent.com/d/${id}`;
+      }
+    } else if (host === 'www.dropbox.com' || host === 'dropbox.com') {
+      parsed.searchParams.delete('dl');
+      parsed.searchParams.set('raw', '1');
+      return parsed.toString();
+    }
+  } catch {
+    return trimmed;
+  }
+  return trimmed;
+}
+
+export function isLocalhostImageUrl(url: string): boolean {
+  const lower = url.trim().toLowerCase();
+  return (
+    lower.startsWith('http://localhost') ||
+    lower.startsWith('https://localhost') ||
+    lower.startsWith('http://127.0.0.1') ||
+    lower.startsWith('https://127.0.0.1')
+  );
+}

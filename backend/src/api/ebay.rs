@@ -16,8 +16,8 @@ use crate::tools::ebay::{
         ReqwestEbayClient,
     },
     images::{
-        crop_image, inspect_image, prepare_jpeg, rotate_image, split_grid,
-        validate_external_image_url, DEFAULT_MAX_EDGE_PX,
+        crop_image, inspect_image, normalise_cloud_image_url, prepare_jpeg, rotate_image,
+        split_grid, validate_external_image_url, DEFAULT_MAX_EDGE_PX,
     },
     llm_vision::{analyze_images_with_llm, ReqwestLlmClient, VisionImageInput},
     options::{
@@ -133,7 +133,8 @@ async fn load_user_config(pool: &PgPool, user_id: Uuid) -> Result<EbaySellerConf
          shipping_service, shipping_cost::float8 AS shipping_cost, returns_option, auction_days, \
          merchant_location_key, fulfillment_policy_id, payment_policy_id, return_policy_id, \
          ebay_client_id_enc, ebay_client_secret_enc, ebay_refresh_token_enc, ebay_redirect_uri, \
-         llm_base_url, llm_model, llm_api_key_enc, drive_folder_hint \
+         llm_base_url, llm_model, llm_api_key_enc, drive_folder_hint, \
+         image_host_provider, image_host_public_url, image_host_api_key_enc \
          FROM ebay_user_settings WHERE user_id = $1",
     )
     .bind(user_id)
@@ -193,6 +194,20 @@ async fn load_user_config(pool: &PgPool, user_id: Uuid) -> Result<EbaySellerConf
         }
         if let Some(enc) = r.try_get::<Option<String>, _>("llm_api_key_enc").ok().flatten() {
             cfg.llm_api_key = decrypt_secret(&enc).unwrap_or_default();
+        }
+        cfg.image_host_provider = r
+            .try_get::<Option<String>, _>("image_host_provider")
+            .ok()
+            .flatten()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(cfg.image_host_provider);
+        cfg.image_host_public_url = r
+            .try_get::<Option<String>, _>("image_host_public_url")
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        if let Some(enc) = r.try_get::<Option<String>, _>("image_host_api_key_enc").ok().flatten() {
+            cfg.image_host_api_key = decrypt_secret(&enc).unwrap_or_default();
         }
     }
 
@@ -381,7 +396,12 @@ fn req_to_item(sku: String, req: UpsertItemRequest) -> Result<EbayItem, String> 
         aspects: req.aspects,
         description: req.description,
         images: req.images,
-        image_urls: req.image_urls,
+        image_urls: req
+            .image_urls
+            .into_iter()
+            .map(|u| normalise_cloud_image_url(&u))
+            .filter(|u| !u.is_empty())
+            .collect(),
         shipping_service: req
             .shipping_service
             .map(|s| normalise_shipping_service_code(&s).to_string())
@@ -1107,7 +1127,15 @@ fn default_filename() -> String {
     "upload.jpg".to_string()
 }
 
-fn build_public_image_url(headers: &HeaderMap, token: &str) -> String {
+fn build_public_image_url_with_override(
+    headers: &HeaderMap,
+    user_public_url: &str,
+    token: &str,
+) -> String {
+    let custom = user_public_url.trim().trim_end_matches('/');
+    if !custom.is_empty() {
+        return format!("{custom}/api/tools/ebay/images/{token}");
+    }
     if let Ok(base) = std::env::var("PUBLIC_BASE_URL") {
         let trimmed = base.trim().trim_end_matches('/');
         if !trimmed.is_empty() {
@@ -1129,6 +1157,34 @@ fn build_public_image_url(headers: &HeaderMap, token: &str) -> String {
         return format!("{proto}://{host}/api/tools/ebay/images/{token}");
     }
     format!("/api/tools/ebay/images/{token}")
+}
+
+async fn upload_to_imgbb(
+    api_key: &str,
+    filename: &str,
+    jpeg_bytes: &[u8],
+) -> Result<String, String> {
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(20))
+        .build()
+        .map_err(|e| format!("ImgBB HTTP client error: {e}"))?;
+    let b64_img = B64.encode(jpeg_bytes);
+    let resp = client
+        .post("https://api.imgbb.com/1/upload")
+        .form(&[("key", api_key.trim()), ("image", b64_img.as_str()), ("name", filename)])
+        .send()
+        .await
+        .map_err(|e| format!("ImgBB upload request failed: {e}"))?;
+    let status = resp.status();
+    let body: Value = resp.json().await.map_err(|e| format!("ImgBB response JSON error: {e}"))?;
+    if !status.is_success() {
+        return Err(format!("ImgBB error ({status}): {body}"));
+    }
+    body.pointer("/data/url")
+        .and_then(|v| v.as_str())
+        .or_else(|| body.pointer("/data/display_url").and_then(|v| v.as_str()))
+        .map(|s| s.to_string())
+        .ok_or_else(|| "ImgBB response missing data.url".to_string())
 }
 
 fn generate_public_token() -> String {
@@ -1202,6 +1258,24 @@ async fn store_temp_image(
         (StatusCode::INTERNAL_SERVER_ERROR, "internal".to_string())
     })?;
 
+    let cfg = load_user_config(pool, user_id).await.unwrap_or_default();
+    let mut public_url =
+        build_public_image_url_with_override(headers, &cfg.image_host_public_url, &token);
+    let mut cloud_hosted = !cfg.image_host_public_url.trim().is_empty();
+    if cfg.image_host_provider.eq_ignore_ascii_case("imgbb")
+        && !cfg.image_host_api_key.trim().is_empty()
+    {
+        match upload_to_imgbb(&cfg.image_host_api_key, &final_name, &processed.bytes).await {
+            Ok(cloud_url) => {
+                public_url = cloud_url;
+                cloud_hosted = true;
+            }
+            Err(e) => {
+                tracing::warn!("ImgBB upload failed, falling back to local publicUrl: {e}");
+            }
+        }
+    }
+
     Ok(json!({
         "id": id.to_string(),
         "token": token,
@@ -1210,7 +1284,8 @@ async fn store_temp_image(
         "height": processed.height,
         "bytes": processed.bytes.len(),
         "isLargeEnough": orig_info.is_large_enough,
-        "publicUrl": build_public_image_url(headers, &token),
+        "publicUrl": public_url,
+        "cloudHosted": cloud_hosted,
         "expiresAt": expires_at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
     }))
 }
@@ -1574,6 +1649,7 @@ pub async fn list_temp_images_handler(
     Extension(pool): Extension<Arc<PgPool>>,
     headers: HeaderMap,
 ) -> impl IntoResponse {
+    let cfg = load_user_config(&pool, user.id).await.unwrap_or_default();
     let rows = sqlx::query(
         "SELECT id, public_token, filename, width, height, storage_path, octet_length(bytes) AS size_bytes, expires_at \
          FROM ebay_temp_images WHERE user_id = $1 AND expires_at > now() ORDER BY created_at DESC",
@@ -1610,7 +1686,7 @@ pub async fn list_temp_images_handler(
                         "width": r.try_get::<i32, _>("width").unwrap_or(0),
                         "height": r.try_get::<i32, _>("height").unwrap_or(0),
                         "bytes": size_bytes,
-                        "publicUrl": build_public_image_url(&headers, &token),
+                        "publicUrl": build_public_image_url_with_override(&headers, &cfg.image_host_public_url, &token),
                         "expiresAt": r.try_get::<chrono::DateTime<chrono::Utc>, _>("expires_at")
                             .map(|t| t.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
                             .unwrap_or_default(),
@@ -1793,7 +1869,7 @@ pub async fn get_settings_handler(
     };
 
     let row = sqlx::query(
-        "SELECT ebay_client_id_enc, ebay_client_secret_enc, ebay_refresh_token_enc, llm_api_key_enc \
+        "SELECT ebay_client_id_enc, ebay_client_secret_enc, ebay_refresh_token_enc, llm_api_key_enc, image_host_api_key_enc \
          FROM ebay_user_settings WHERE user_id = $1",
     )
     .bind(user.id)
@@ -1813,6 +1889,10 @@ pub async fn get_settings_handler(
     let has_llm_api_key = row
         .as_ref()
         .and_then(|r| r.try_get::<Option<String>, _>("llm_api_key_enc").ok().flatten())
+        .is_some_and(|s| !s.is_empty());
+    let has_image_host_api_key = row
+        .as_ref()
+        .and_then(|r| r.try_get::<Option<String>, _>("image_host_api_key_enc").ok().flatten())
         .is_some_and(|s| !s.is_empty());
 
     let has_server_ebay_app_keys = std::env::var("EBAY_CLIENT_ID")
@@ -1845,6 +1925,9 @@ pub async fn get_settings_handler(
             "llmBaseUrl": cfg.llm_base_url,
             "llmModel": cfg.llm_model,
             "driveFolderHint": cfg.drive_folder_hint,
+            "imageHostProvider": cfg.image_host_provider,
+            "imageHostPublicUrl": cfg.image_host_public_url,
+            "hasImageHostApiKey": has_image_host_api_key,
             "hasEbayCredentials": has_user_ebay_keys || has_server_ebay_app_keys,
             "hasUserEbayCredentials": has_user_ebay_keys,
             "hasEbayRefreshToken": has_ebay_refresh_token,
@@ -1875,6 +1958,9 @@ pub struct UpdateSettingsRequest {
     pub llm_base_url: Option<String>,
     pub llm_model: Option<String>,
     pub drive_folder_hint: Option<String>,
+    pub image_host_provider: Option<String>,
+    pub image_host_public_url: Option<String>,
+    pub image_host_api_key: Option<String>,
     pub ebay_client_id: Option<String>,
     pub ebay_client_secret: Option<String>,
     pub ebay_refresh_token: Option<String>,
@@ -1883,6 +1969,8 @@ pub struct UpdateSettingsRequest {
     pub clear_ebay_credentials: bool,
     #[serde(default)]
     pub clear_llm_api_key: bool,
+    #[serde(default)]
+    pub clear_image_host_api_key: bool,
 }
 
 pub async fn update_settings_handler(
@@ -1896,7 +1984,7 @@ pub async fn update_settings_handler(
     };
 
     let existing_enc = sqlx::query(
-        "SELECT ebay_client_id_enc, ebay_client_secret_enc, ebay_refresh_token_enc, llm_api_key_enc \
+        "SELECT ebay_client_id_enc, ebay_client_secret_enc, ebay_refresh_token_enc, llm_api_key_enc, image_host_api_key_enc \
          FROM ebay_user_settings WHERE user_id = $1",
     )
     .bind(user.id)
@@ -1917,6 +2005,9 @@ pub async fn update_settings_handler(
     let mut llm_enc = existing_enc
         .as_ref()
         .and_then(|r| r.try_get::<Option<String>, _>("llm_api_key_enc").ok().flatten());
+    let mut img_host_enc = existing_enc
+        .as_ref()
+        .and_then(|r| r.try_get::<Option<String>, _>("image_host_api_key_enc").ok().flatten());
 
     if req.clear_ebay_credentials {
         cid_enc = None;
@@ -1952,6 +2043,15 @@ pub async fn update_settings_handler(
         });
     }
 
+    if req.clear_image_host_api_key {
+        img_host_enc = None;
+    } else if let Some(v) = req.image_host_api_key.filter(|s| !s.trim().is_empty()) {
+        img_host_enc = Some(match encrypt_secret(v.trim()) {
+            Ok(e) => e,
+            Err(_) => return internal(),
+        });
+    }
+
     let env = req.environment.unwrap_or(cur.environment);
     let mkt = req.marketplace_id.unwrap_or(cur.marketplace_id);
     let loc = req.item_location.unwrap_or(cur.item_location);
@@ -1971,13 +2071,27 @@ pub async fn update_settings_handler(
     let llm_url = req.llm_base_url.unwrap_or(cur.llm_base_url);
     let llm_model = req.llm_model.unwrap_or(cur.llm_model);
     let drive_hint = req.drive_folder_hint.unwrap_or(cur.drive_folder_hint);
+    let img_host_provider =
+        req.image_host_provider.unwrap_or(cur.image_host_provider).trim().to_ascii_lowercase();
+    let img_host_provider = if matches!(img_host_provider.as_str(), "local" | "imgbb" | "drive") {
+        img_host_provider
+    } else {
+        "local".to_string()
+    };
+    let img_host_public_url = req
+        .image_host_public_url
+        .unwrap_or(cur.image_host_public_url)
+        .trim()
+        .trim_end_matches('/')
+        .to_string();
 
     let res = sqlx::query(
         "INSERT INTO ebay_user_settings (user_id, environment, marketplace_id, item_location, postal_code, \
          dispatch_days, shipping_service, shipping_cost, returns_option, auction_days, merchant_location_key, \
          fulfillment_policy_id, payment_policy_id, return_policy_id, ebay_client_id_enc, ebay_client_secret_enc, \
-         ebay_refresh_token_enc, ebay_redirect_uri, llm_base_url, llm_model, llm_api_key_enc, drive_folder_hint, updated_at) \
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22, now()) \
+         ebay_refresh_token_enc, ebay_redirect_uri, llm_base_url, llm_model, llm_api_key_enc, drive_folder_hint, \
+         image_host_provider, image_host_public_url, image_host_api_key_enc, updated_at) \
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25, now()) \
          ON CONFLICT (user_id) DO UPDATE SET \
          environment=EXCLUDED.environment, marketplace_id=EXCLUDED.marketplace_id, item_location=EXCLUDED.item_location, \
          postal_code=EXCLUDED.postal_code, dispatch_days=EXCLUDED.dispatch_days, shipping_service=EXCLUDED.shipping_service, \
@@ -1987,7 +2101,9 @@ pub async fn update_settings_handler(
          ebay_client_id_enc=EXCLUDED.ebay_client_id_enc, ebay_client_secret_enc=EXCLUDED.ebay_client_secret_enc, \
          ebay_refresh_token_enc=EXCLUDED.ebay_refresh_token_enc, ebay_redirect_uri=EXCLUDED.ebay_redirect_uri, \
          llm_base_url=EXCLUDED.llm_base_url, llm_model=EXCLUDED.llm_model, llm_api_key_enc=EXCLUDED.llm_api_key_enc, \
-         drive_folder_hint=EXCLUDED.drive_folder_hint, updated_at=now()",
+         drive_folder_hint=EXCLUDED.drive_folder_hint, image_host_provider=EXCLUDED.image_host_provider, \
+         image_host_public_url=EXCLUDED.image_host_public_url, image_host_api_key_enc=EXCLUDED.image_host_api_key_enc, \
+         updated_at=now()",
     )
     .bind(user.id)
     .bind(env)
@@ -2011,6 +2127,9 @@ pub async fn update_settings_handler(
     .bind(llm_model)
     .bind(llm_enc)
     .bind(drive_hint)
+    .bind(img_host_provider)
+    .bind(img_host_public_url)
+    .bind(img_host_enc)
     .execute(&*pool)
     .await;
 
@@ -2271,13 +2390,13 @@ pub async fn agent_guide_handler() -> impl IntoResponse {
                 "8. Export Seller Hub CSV via POST /api/tools/ebay/export-csv OR publish directly via POST /api/tools/ebay/publish (if user eBay API credentials are configured)."
             ],
             "articleCreationRules": {
-                "leafCategories": "Always use a valid eBay leaf category ID from GET /api/tools/ebay/categories/search?q=... (never parent categories such as 171957; e.g. CPUs/OVPs use 164).",
-                "shippingCodes": "Always select shippingService and shippingCost from GET /api/tools/ebay/options. Valid DE codes: DE_Pickup, DE_DeutschePostBrief, DE_DPBuecherWarensendung (not DE_DeutschePostWarensendung), DE_DHLPackchen (not DE_DHLPaeckchen), DE_HermesPaket, DE_DHLPaket.",
-                "localPickup": "eBay Seller Hub rejects DE_Pickup as the sole domestic service (err:216309). For pickup items, the CSV exporter keeps ShippingType=Flat, pairs ShippingService-1:Option=DE_Sonstige (Cost=0.00, Priority=1) with ShippingService-2:Option=DE_Pickup (Cost=0.00, Priority=2).",
-                "brandAndModel": "Always populate brand (use 'Markenlos' on EBAY_DE or 'Unbranded' otherwise when unbranded) and model if known. CSV export also auto-populates C:Marke/C:Brand and C:Modell/C:Model if omitted from aspects.",
-                "singleValueAspects": "Single-value aspects (Marke, Modell, Farbe, Produktart, Material, Sockel, Größe, Laufradgröße, Rahmengröße, Herstellernummer, EAN) must contain at most 1 value in aspects arrays.",
+                "leafCategories": "Always use a valid eBay leaf category ID from GET /api/tools/ebay/categories/search?q=... (never parent categories such as 171957; e.g. CPUs/OVPs use 164 and include required 'Prozessormodell').",
+                "shippingCodes": "Always select shippingService and shippingCost from GET /api/tools/ebay/options. Valid DE codes: DE_Pickup, DE_DeutschePostBrief, DE_DPBuecherWarensendung (not DE_DeutschePostWarensendung), DE_DHLPackchen (not DE_DHLPaeckchen), DE_HermesPaket, DE_DHLPaket, DE_SonstigeDomestic.",
+                "localPickup": "eBay Seller Hub rejects DE_Pickup as the sole domestic service (err:216309). For pickup items, the CSV exporter keeps ShippingType=Flat, pairs ShippingService-1:Option=DE_SonstigeDomestic (Cost=0.00, Priority=1) with ShippingService-2:Option=DE_Pickup (Cost=0.00, Priority=2).",
+                "brandAndModel": "Always populate brand (use 'Markenlos' on EBAY_DE or 'Unbranded' otherwise when unbranded) and model if known. CSV export and Sell Inventory API both auto-populate C:Marke/C:Brand and C:Modell/C:Model.",
+                "singleValueAspects": "Single-value aspects (Marke, Modell, Farbe, Produktart, Material, Sockel, Größe, Laufradgröße, Rahmengröße, Herstellernummer, EAN, Prozessormodell) must contain at most 1 value in aspects arrays.",
                 "noPipeInValues": "Never embed literal '|' inside any aspect value (eBay Seller Hub splits CSV aspect columns on '|'). Use '/' instead, e.g. 'Microsoft Xbox Series X/S'.",
-                "publicImageUrls": "PicURL values in Seller Hub CSVs must be publicly reachable HTTPS URLs (configure PUBLIC_BASE_URL or use public HTTPS image links); eBay servers cannot download http://localhost:... URLs."
+                "publicImageUrls": "PicURL / Sell API imageUrls must be publicly reachable HTTPS URLs. Configure ImgBB API Key or Public Base URL in Settings & Keys, or paste Google Drive / Dropbox share links (auto-normalized to direct HTTPS image URLs)."
             },
             "endpoints": {
                 "options": "GET /api/tools/ebay/options?marketplace=EBAY_DE",

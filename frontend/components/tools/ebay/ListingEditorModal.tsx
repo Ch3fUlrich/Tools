@@ -11,7 +11,11 @@ import {
   uploadTempEbayImage,
 } from '@/lib/api/client';
 import ErrorAlert from '@/components/ui/ErrorAlert';
-import { DEFAULT_EBAY_OPTIONS } from '@/lib/ebayOptions';
+import {
+  DEFAULT_EBAY_OPTIONS,
+  isLocalhostImageUrl,
+  normalizeCloudImageUrl,
+} from '@/lib/ebayOptions';
 import { sanitizeListingHtml } from '@/lib/sanitizeHtml';
 import ImageLightboxModal, { extractTempImageToken } from './ImageLightboxModal';
 import type {
@@ -86,6 +90,7 @@ export const ListingEditorModal: React.FC<ListingEditorModalProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
   const [rotatingIdx, setRotatingIdx] = useState<number | null>(null);
+  const [cloudLinkInput, setCloudLinkInput] = useState('');
 
   const activeRules = rulesByCat[categoryId];
 
@@ -705,6 +710,42 @@ export const ListingEditorModal: React.FC<ListingEditorModalProps> = ({
                 />
               </label>
             </div>
+            <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap', alignItems: 'center' }}>
+              <input
+                type="text"
+                aria-label="Paste Google Drive or cloud image link"
+                value={cloudLinkInput}
+                onChange={(e) => setCloudLinkInput(e.target.value)}
+                placeholder="Paste Google Drive, Dropbox, ImgBB, or HTTPS image link(s)..."
+                className="form-input h-9 flex-1 text-xs"
+                style={{ flex: 1, minWidth: 220 }}
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  const incoming = cloudLinkInput
+                    .split(/[\s,\n]+/)
+                    .map(normalizeCloudImageUrl)
+                    .filter(Boolean);
+                  if (incoming.length === 0) return;
+                  setImageUrlsText((prev) => {
+                    const existing = prev
+                      .split('\n')
+                      .map((s) => s.trim())
+                      .filter(Boolean);
+                    const merged = [...existing];
+                    for (const u of incoming) {
+                      if (!merged.includes(u)) merged.push(u);
+                    }
+                    return merged.join('\n');
+                  });
+                  setCloudLinkInput('');
+                }}
+                className="btn-ghost py-1.5 px-3 text-xs"
+              >
+                + Add Cloud Link
+              </button>
+            </div>
             {(() => {
               const parsedUrls = imageUrlsText
                 .split('\n')
@@ -860,6 +901,25 @@ export const ListingEditorModal: React.FC<ListingEditorModalProps> = ({
               placeholder="https://..."
               className="form-input w-full p-2.5 text-xs font-mono"
             />
+            {imageUrlsText
+              .split('\n')
+              .map((s) => s.trim())
+              .some(isLocalhostImageUrl) && (
+              <div
+                role="status"
+                className="text-xs px-3 py-2 rounded-lg"
+                style={{
+                  background: 'rgba(245, 158, 11, 0.14)',
+                  border: '1px solid rgba(245, 158, 11, 0.45)',
+                  color: '#fbbf24',
+                }}
+              >
+                ⚠ One or more URLs use <code>localhost</code>. eBay servers cannot download
+                localhost URLs — configure an ImgBB API key / Public Base URL in{' '}
+                <strong>Settings &amp; Keys</strong>, or paste Google Drive / cloud HTTPS links
+                above.
+              </div>
+            )}
           </div>
 
           {/* Description HTML + Sanitized Preview */}

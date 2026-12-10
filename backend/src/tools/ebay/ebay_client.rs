@@ -523,8 +523,29 @@ pub async fn discover_policies<H: EbayHttp>(
     Ok(out)
 }
 
-pub fn build_inventory_payload(item: &EbayItem, rules: Option<&CategoryRules>) -> Value {
+pub fn build_inventory_payload(
+    item: &EbayItem,
+    config: &EbaySellerConfig,
+    rules: Option<&CategoryRules>,
+) -> Value {
     let choice = resolve_condition(item, rules);
+    let mut unused_issues = Vec::new();
+    let aspects = super::csv_export::effective_aspects(item, config, rules, &mut unused_issues);
+    let fallback_brand = if matches!(
+        config.marketplace_id.trim().to_ascii_uppercase().as_str(),
+        "EBAY_DE" | "EBAY_AT" | "EBAY_CH"
+    ) {
+        "Markenlos"
+    } else {
+        "Unbranded"
+    };
+    let brand = if item.brand.trim().is_empty() { fallback_brand } else { item.brand.trim() };
+    let image_urls: Vec<String> = item
+        .image_urls
+        .iter()
+        .map(|u| super::images::normalise_cloud_image_url(u))
+        .filter(|u| !u.is_empty())
+        .collect();
     json!({
         "availability": { "shipToLocationAvailability": { "quantity": item.quantity } },
         "condition": condition_enum_by_id(&choice.condition_id),
@@ -532,10 +553,10 @@ pub fn build_inventory_payload(item: &EbayItem, rules: Option<&CategoryRules>) -
         "product": {
             "title": item.title,
             "description": item.description,
-            "aspects": item.aspects,
-            "brand": item.brand,
+            "aspects": aspects,
+            "brand": brand,
             "mpn": item.model,
-            "imageUrls": item.image_urls,
+            "imageUrls": image_urls,
         }
     })
 }
@@ -543,6 +564,25 @@ pub fn build_inventory_payload(item: &EbayItem, rules: Option<&CategoryRules>) -
 pub fn build_offer_payload(item: &EbayItem, config: &EbaySellerConfig) -> Value {
     let duration =
         if item.is_auction() { format!("DAYS_{}", config.auction_days) } else { "GTC".to_string() };
+    let pricing_summary = if item.is_auction() {
+        json!({
+            "auctionStartPrice": {
+                "currency": config.currency(),
+                "value": format!("{:.2}", item.listing_price()),
+            },
+            "price": {
+                "currency": config.currency(),
+                "value": format!("{:.2}", item.price.max(item.listing_price())),
+            }
+        })
+    } else {
+        json!({
+            "price": {
+                "currency": config.currency(),
+                "value": format!("{:.2}", item.listing_price()),
+            }
+        })
+    };
     json!({
         "sku": item.sku,
         "marketplaceId": config.marketplace_id,
@@ -551,12 +591,7 @@ pub fn build_offer_payload(item: &EbayItem, config: &EbaySellerConfig) -> Value 
         "availableQuantity": item.quantity,
         "categoryId": item.category_id,
         "listingDescription": item.description,
-        "pricingSummary": {
-            "price": {
-                "currency": config.currency(),
-                "value": format!("{:.2}", item.listing_price()),
-            }
-        },
+        "pricingSummary": pricing_summary,
         "listingPolicies": {
             "fulfillmentPolicyId": config.fulfillment_policy_id,
             "paymentPolicyId": config.payment_policy_id,
@@ -586,6 +621,24 @@ pub async fn publish_item<H: EbayHttp>(
                 .to_string(),
         };
     }
+    if item.category_id.trim() == "171957" {
+        return PublishOutcome {
+            sku: item.sku.clone(),
+            offer_id: String::new(),
+            listing_id: String::new(),
+            ok: false,
+            error: "Category 171957 is not an eBay leaf category; pick a leaf category such as 164 (CPUs)".to_string(),
+        };
+    }
+    if item.image_urls.iter().any(|u| super::validation::is_localhost_image_url(u)) {
+        return PublishOutcome {
+            sku: item.sku.clone(),
+            offer_id: String::new(),
+            listing_id: String::new(),
+            ok: false,
+            error: "Cannot publish with localhost/127.0.0.1 image URLs; configure a Public Image Hosting URL, ImgBB key, or Google Drive links in Settings".to_string(),
+        };
+    }
 
     let inv_url = format!("{}/sell/inventory/v1/inventory_item/{}", config.api_root(), item.sku);
     let inv_resp = http
@@ -593,7 +646,7 @@ pub async fn publish_item<H: EbayHttp>(
             "PUT",
             &inv_url,
             ebay_json_headers(config, user_token),
-            Some(build_inventory_payload(item, rules)),
+            Some(build_inventory_payload(item, config, rules)),
             None,
         )
         .await;
@@ -874,5 +927,64 @@ mod tests {
         assert!(out.ok);
         assert_eq!(out.offer_id, "OFF-1");
         assert_eq!(out.listing_id, "LIST-999");
+    }
+
+    #[tokio::test]
+    async fn test_build_inventory_offer_payload_and_publish_guards() {
+        let c = cfg();
+        let mut item = EbayItem {
+            sku: "SKU-PARITY".to_string(),
+            title: "Test Parity".to_string(),
+            title_en: String::new(),
+            category_id: "164".to_string(),
+            price: 30.0,
+            start_price: Some(15.0),
+            listing_format: "Auction".to_string(),
+            quantity: 1,
+            condition: "USED_EXCELLENT".to_string(),
+            condition_description: String::new(),
+            brand: String::new(),
+            model: "Ryzen 9".to_string(),
+            aspects: BTreeMap::from([(
+                "Farbe".to_string(),
+                vec!["Schwarz".to_string(), "Blau".to_string()],
+            )]),
+            description: "<p>Test</p>".to_string(),
+            images: vec![],
+            image_urls: vec!["https://drive.google.com/file/d/1ABC999/view?usp=sharing".to_string()],
+            shipping_service: None,
+            shipping_cost: None,
+            verified: false,
+            listing_status: ListingStatus::Pending,
+            ebay_item_id: String::new(),
+            ebay_offer_id: String::new(),
+            status_message: String::new(),
+            reported_at: None,
+        };
+
+        let inv = build_inventory_payload(&item, &c, None);
+        assert_eq!(inv["product"]["brand"], "Markenlos");
+        assert_eq!(inv["product"]["aspects"]["Marke"], json!(["Markenlos"]));
+        assert_eq!(inv["product"]["aspects"]["Farbe"], json!(["Schwarz"]));
+        assert_eq!(
+            inv["product"]["imageUrls"],
+            json!(["https://lh3.googleusercontent.com/d/1ABC999"])
+        );
+
+        let offer = build_offer_payload(&item, &c);
+        assert_eq!(offer["pricingSummary"]["auctionStartPrice"]["value"], "15.00");
+        assert_eq!(offer["pricingSummary"]["price"]["value"], "30.00");
+
+        let mock = MockEbayHttp::new(vec![]);
+        item.image_urls = vec!["http://localhost:3002/api/tools/ebay/images/abc".to_string()];
+        let res_local = publish_item(&mock, &c, "USER", &item, None).await;
+        assert!(!res_local.ok);
+        assert!(res_local.error.contains("localhost"));
+
+        item.image_urls = vec!["https://lh3.googleusercontent.com/d/1ABC999".to_string()];
+        item.category_id = "171957".to_string();
+        let res_cat = publish_item(&mock, &c, "USER", &item, None).await;
+        assert!(!res_cat.ok);
+        assert!(res_cat.error.contains("171957"));
     }
 }

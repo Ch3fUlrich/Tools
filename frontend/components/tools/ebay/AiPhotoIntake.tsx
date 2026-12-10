@@ -15,7 +15,11 @@ import {
   splitTempEbayImage,
   uploadTempEbayImage,
 } from '@/lib/api/client';
-import { DEFAULT_EBAY_OPTIONS } from '@/lib/ebayOptions';
+import {
+  DEFAULT_EBAY_OPTIONS,
+  isLocalhostImageUrl,
+  normalizeCloudImageUrl,
+} from '@/lib/ebayOptions';
 import { sanitizeListingHtml } from '@/lib/sanitizeHtml';
 import ImageLightboxModal from './ImageLightboxModal';
 import type {
@@ -119,7 +123,7 @@ export const AiPhotoIntake: React.FC<AiPhotoIntakeProps> = ({
     try {
       const urls = externalUrls
         .split('\n')
-        .map((s) => s.trim())
+        .map(normalizeCloudImageUrl)
         .filter(Boolean);
       const res = await analyzeEbayPhotos({
         tempImageIds: selectedIds,
@@ -175,7 +179,7 @@ export const AiPhotoIntake: React.FC<AiPhotoIntakeProps> = ({
 
       const ext = externalUrls
         .split('\n')
-        .map((s) => s.trim())
+        .map(normalizeCloudImageUrl)
         .filter(Boolean);
       for (const u of ext) {
         if (!imageUrls.includes(u)) imageUrls.push(u);
@@ -443,16 +447,32 @@ export const AiPhotoIntake: React.FC<AiPhotoIntakeProps> = ({
           <div className="space-y-4">
             <div>
               <label htmlFor="ai-ext-urls" className="block text-sm font-medium mb-1">
-                Optional External HTTPS / Google Drive Image URLs
+                Optional External HTTPS / Google Drive / Cloud Image URLs (auto-normalized)
               </label>
               <textarea
                 id="ai-ext-urls"
                 rows={2}
                 value={externalUrls}
                 onChange={(e) => setExternalUrls(e.target.value)}
-                placeholder="https://lh3.googleusercontent.com/d/..."
+                onBlur={() =>
+                  setExternalUrls((prev) =>
+                    prev
+                      .split('\n')
+                      .map(normalizeCloudImageUrl)
+                      .filter(Boolean)
+                      .join('\n')
+                  )
+                }
+                placeholder="Paste https://drive.google.com/file/d/.../view, Dropbox, ImgBB, or lh3.googleusercontent.com/d/... links"
                 className="form-input w-full p-2.5 text-xs font-mono"
               />
+              {tempImages.some((t) => isLocalhostImageUrl(t.publicUrl)) && (
+                <p className="text-xs mt-1.5" style={{ color: '#fbbf24' }}>
+                  ⚠ Temporary uploads currently use a local URL. Set an ImgBB API Key or Public
+                  Base URL in <strong>Settings &amp; Keys</strong>, or paste Google Drive / cloud
+                  links above for live eBay CSV/API uploads.
+                </p>
+              )}
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">

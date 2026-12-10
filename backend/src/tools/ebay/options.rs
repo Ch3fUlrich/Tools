@@ -304,6 +304,7 @@ pub fn normalise_shipping_service_code(code: &str) -> &str {
     match code.trim() {
         "DE_DHLPaeckchen" => "DE_DHLPackchen",
         "DE_DeutschePostWarensendung" => "DE_DPBuecherWarensendung",
+        "DE_Sonstige" => "DE_SonstigeDomestic",
         other => other,
     }
 }
@@ -321,7 +322,7 @@ pub fn is_pickup_service_code(code: &str) -> bool {
 /// because eBay Seller Hub rejects `DE_Pickup` unless a standard domestic service is also present.
 pub fn companion_domestic_service_for_pickup(marketplace_id: &str) -> &'static str {
     match marketplace_id.trim().to_ascii_uppercase().as_str() {
-        "EBAY_DE" | "EBAY_AT" | "EBAY_CH" => "DE_Sonstige",
+        "EBAY_DE" | "EBAY_AT" | "EBAY_CH" => "DE_SonstigeDomestic",
         "EBAY_GB" => "UK_OtherCourierOrDelivery",
         _ => "ShippingMethodStandard",
     }
@@ -680,12 +681,13 @@ mod tests {
             normalise_shipping_service_code("DE_DeutschePostWarensendung"),
             "DE_DPBuecherWarensendung"
         );
+        assert_eq!(normalise_shipping_service_code("DE_Sonstige"), "DE_SonstigeDomestic");
         assert_eq!(normalise_shipping_service_code("  DE_DHLPaket  "), "DE_DHLPaket");
         assert!(is_pickup_service_code("DE_Pickup"));
         assert!(is_pickup_service_code("us_pickup"));
         assert!(is_pickup_service_code("UK_CollectInPerson"));
         assert!(!is_pickup_service_code("DE_DHLPaket"));
-        assert_eq!(companion_domestic_service_for_pickup("EBAY_DE"), "DE_Sonstige");
+        assert_eq!(companion_domestic_service_for_pickup("EBAY_DE"), "DE_SonstigeDomestic");
         assert_eq!(companion_domestic_service_for_pickup("EBAY_US"), "ShippingMethodStandard");
         assert_eq!(companion_domestic_service_for_pickup("EBAY_GB"), "UK_OtherCourierOrDelivery");
     }

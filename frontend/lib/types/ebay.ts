@@ -154,6 +154,9 @@ export interface EbaySellerSettings {
   llmBaseUrl: string;
   llmModel: string;
   driveFolderHint: string;
+  imageHostProvider?: 'local' | 'imgbb' | 'drive' | string;
+  imageHostPublicUrl?: string;
+  hasImageHostApiKey?: boolean;
   hasEbayCredentials: boolean;
   hasUserEbayCredentials: boolean;
   hasEbayRefreshToken: boolean;
@@ -179,12 +182,16 @@ export interface UpdateEbaySettingsPayload {
   llmBaseUrl?: string;
   llmModel?: string;
   driveFolderHint?: string;
+  imageHostProvider?: string;
+  imageHostPublicUrl?: string;
+  imageHostApiKey?: string;
   ebayClientId?: string;
   ebayClientSecret?: string;
   ebayRefreshToken?: string;
   llmApiKey?: string;
   clearEbayCredentials?: boolean;
   clearLlmApiKey?: boolean;
+  clearImageHostApiKey?: boolean;
 }
 
 export interface AgentToken {
@@ -221,6 +228,7 @@ export interface AgentGuide {
     obtainFrom: string;
   };
   workflow: string[];
+  articleCreationRules?: Record<string, string>;
   endpoints: Record<string, string>;
 }
 

@@ -81,6 +81,7 @@ pub(crate) fn is_universal_single_value_aspect(name: &str) -> bool {
             | "rahmengrösse"
             | "sockel"
             | "material"
+            | "prozessormodell"
     )
 }
 

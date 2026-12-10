@@ -251,6 +251,45 @@ fn is_disallowed_ip(ip: IpAddr) -> bool {
     }
 }
 
+/// Extracts a Google Drive file ID from common Drive share/view URLs and rewrites
+/// it to a direct public `lh3.googleusercontent.com/d/<ID>` image URL.
+/// Also rewrites Dropbox share links (`?dl=0`) to direct binary downloads (`?raw=1`).
+pub fn normalise_cloud_image_url(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    if let Ok(mut parsed) = Url::parse(trimmed) {
+        let host = parsed.host_str().unwrap_or("").to_ascii_lowercase();
+        if host == "drive.google.com" || host == "docs.google.com" {
+            // Pattern 1: /file/d/<ID>/...
+            if let Some(rest) = parsed.path().split("/file/d/").nth(1) {
+                let id = rest.split('/').next().unwrap_or("").trim();
+                if !id.is_empty() && !id.contains('?') {
+                    return format!("https://lh3.googleusercontent.com/d/{id}");
+                }
+            }
+            // Pattern 2: ?id=<ID> on /open or /uc
+            if let Some((_, id)) = parsed.query_pairs().find(|(k, _)| k == "id") {
+                let id = id.trim();
+                if !id.is_empty() {
+                    return format!("https://lh3.googleusercontent.com/d/{id}");
+                }
+            }
+        } else if host == "www.dropbox.com" || host == "dropbox.com" {
+            let mut pairs: Vec<(String, String)> = parsed
+                .query_pairs()
+                .filter(|(k, _)| k != "dl" && k != "raw")
+                .map(|(k, v)| (k.into_owned(), v.into_owned()))
+                .collect();
+            pairs.push(("raw".to_string(), "1".to_string()));
+            parsed.query_pairs_mut().clear().extend_pairs(pairs);
+            return parsed.into();
+        }
+    }
+    trimmed.to_string()
+}
+
 /// Validates that an external image URL is safe to fetch server-side (SSRF guard).
 pub fn validate_external_image_url(raw: &str) -> Result<Url, String> {
     let parsed = Url::parse(raw.trim()).map_err(|_| "Invalid URL".to_string())?;
@@ -344,6 +383,32 @@ mod tests {
         assert!(validate_external_image_url("https://10.0.0.1/a.jpg").is_err());
         assert!(validate_external_image_url("https://localhost/a.jpg").is_err());
         assert!(validate_external_image_url("https://user:pass@example.com/a.jpg").is_err());
+    }
+
+    #[test]
+    fn test_normalise_cloud_image_url() {
+        assert_eq!(
+            normalise_cloud_image_url(
+                "https://drive.google.com/file/d/1AtpcJnrrTWnzEusnpmpBT83p1I9-h2aw/view?usp=sharing"
+            ),
+            "https://lh3.googleusercontent.com/d/1AtpcJnrrTWnzEusnpmpBT83p1I9-h2aw"
+        );
+        assert_eq!(
+            normalise_cloud_image_url("https://drive.google.com/open?id=1xyzABC123"),
+            "https://lh3.googleusercontent.com/d/1xyzABC123"
+        );
+        assert_eq!(
+            normalise_cloud_image_url("https://drive.google.com/uc?export=view&id=1ucID999"),
+            "https://lh3.googleusercontent.com/d/1ucID999"
+        );
+        assert_eq!(
+            normalise_cloud_image_url("https://www.dropbox.com/s/abc123/photo.jpg?dl=0"),
+            "https://www.dropbox.com/s/abc123/photo.jpg?raw=1"
+        );
+        assert_eq!(
+            normalise_cloud_image_url("https://i.ibb.co/xyz/test.jpg"),
+            "https://i.ibb.co/xyz/test.jpg"
+        );
     }
 
     #[test]
