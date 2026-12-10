@@ -831,11 +831,20 @@ describe('eBay Seller remaining error & edge branches (>95% coverage)', () => {
     fireEvent.click(screen.getAllByLabelText('Maximize image for VERIFIED-1')[0]);
     expect(maximizeMock).toHaveBeenCalledWith(verifiedItem, 0);
 
-    // Lightbox modal: navigate, rotate left/right, open crop and apply crop
-    vi.mocked(apiClient.rotateTempEbayImage).mockResolvedValue({
-      ...tempImg,
-      publicUrl: 'http://localhost:3002/api/tools/ebay/images/tok-rot',
-    });
+    // Lightbox modal: navigate, consecutive 90 Right (cumulative 180), 90 Left, 180, crop
+    vi.mocked(apiClient.rotateTempEbayImage)
+      .mockResolvedValueOnce({
+        ...tempImg,
+        publicUrl: 'http://localhost:3002/api/tools/ebay/images/tok-rot1',
+      })
+      .mockResolvedValueOnce({
+        ...tempImg,
+        publicUrl: 'http://localhost:3002/api/tools/ebay/images/tok-rot2',
+      })
+      .mockResolvedValue({
+        ...tempImg,
+        publicUrl: 'http://localhost:3002/api/tools/ebay/images/tok-rot',
+      });
     vi.mocked(apiClient.cropTempEbayImage).mockResolvedValue({
       ...tempImg,
       publicUrl: 'http://localhost:3002/api/tools/ebay/images/tok-crop',
@@ -844,15 +853,22 @@ describe('eBay Seller remaining error & edge branches (>95% coverage)', () => {
     const onCloseLightbox = vi.fn();
 
     const { default: ImageLightboxModal } = await import('@/components/tools/ebay/ImageLightboxModal');
-    rerender(
-      <ImageLightboxModal
-        images={verifiedItem.imageUrls}
-        initialIndex={0}
-        title="Oculus Quest 2"
-        onClose={onCloseLightbox}
-        onReplaceImage={onReplaceImage}
-      />
-    );
+    const StatefulLightbox = () => {
+      const [imgs, setImgs] = React.useState(verifiedItem.imageUrls);
+      return (
+        <ImageLightboxModal
+          images={imgs}
+          initialIndex={0}
+          title="Oculus Quest 2"
+          onClose={onCloseLightbox}
+          onReplaceImage={(i, url) => {
+            onReplaceImage(i, url);
+            setImgs((prev) => prev.map((u, idx) => (idx === i ? url : u)));
+          }}
+        />
+      );
+    };
+    rerender(<StatefulLightbox />);
 
     expect(screen.getByText('1 / 2')).toBeInTheDocument();
     fireEvent.keyDown(window, { key: 'ArrowRight' });
@@ -860,17 +876,31 @@ describe('eBay Seller remaining error & edge branches (>95% coverage)', () => {
     fireEvent.keyDown(window, { key: 'ArrowLeft' });
     expect(screen.getByText('1 / 2')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: /↺ Rotate 90°/i }));
+    // Two consecutive 90° Right clicks rotate tok-abc -> tok-rot1 -> tok-rot2 (cumulative 180°)
+    fireEvent.click(screen.getByRole('button', { name: /↻ 90° Right/i }));
     await waitFor(() =>
-      expect(apiClient.rotateTempEbayImage).toHaveBeenCalledWith('tok-abc', 270)
+      expect(apiClient.rotateTempEbayImage).toHaveBeenNthCalledWith(1, 'tok-abc', 90)
     );
     await waitFor(() =>
-      expect(onReplaceImage).toHaveBeenCalledWith(0, 'http://localhost:3002/api/tools/ebay/images/tok-rot')
+      expect(onReplaceImage).toHaveBeenNthCalledWith(1, 0, 'http://localhost:3002/api/tools/ebay/images/tok-rot1')
     );
 
-    fireEvent.click(screen.getByRole('button', { name: /↻ Rotate 90°/i }));
+    fireEvent.click(screen.getByRole('button', { name: /↻ 90° Right/i }));
     await waitFor(() =>
-      expect(apiClient.rotateTempEbayImage).toHaveBeenCalledWith('tok-abc', 90)
+      expect(apiClient.rotateTempEbayImage).toHaveBeenNthCalledWith(2, 'tok-rot1', 90)
+    );
+    await waitFor(() =>
+      expect(onReplaceImage).toHaveBeenNthCalledWith(2, 0, 'http://localhost:3002/api/tools/ebay/images/tok-rot2')
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /↺ 90° Left/i }));
+    await waitFor(() =>
+      expect(apiClient.rotateTempEbayImage).toHaveBeenNthCalledWith(3, 'tok-rot2', 270)
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /⟳ 180°/i }));
+    await waitFor(() =>
+      expect(apiClient.rotateTempEbayImage).toHaveBeenNthCalledWith(4, 'tok-rot', 180)
     );
 
     fireEvent.click(screen.getByRole('button', { name: /✂ Crop/i }));
@@ -879,7 +909,7 @@ describe('eBay Seller remaining error & edge branches (>95% coverage)', () => {
     fireEvent.change(screen.getByLabelText('Crop right percent'), { target: { value: '80' } });
     fireEvent.click(screen.getByRole('button', { name: /Apply Crop/i }));
     await waitFor(() =>
-      expect(apiClient.cropTempEbayImage).toHaveBeenCalledWith('tok-abc', {
+      expect(apiClient.cropTempEbayImage).toHaveBeenCalledWith('tok-rot', {
         left: 0.1,
         top: 0.05,
         right: 0.8,
@@ -987,7 +1017,7 @@ describe('eBay Seller remaining error & edge branches (>95% coverage)', () => {
     fireEvent.click(screen.getByLabelText('Rotate photo 1'));
     await waitFor(() => expect(apiClient.rotateTempEbayImage).toHaveBeenCalledWith('tok-1', 90));
     fireEvent.click(screen.getByLabelText('Maximize photo 1'));
-    fireEvent.click(screen.getByRole('button', { name: /↻ Rotate 90°/i }));
+    fireEvent.click(screen.getByRole('button', { name: /↻ 90° Right/i }));
     fireEvent.click(screen.getByLabelText('Close maximized image'));
 
     // AiPhotoIntake manual rotate buttons & lightbox maximize
@@ -1002,7 +1032,7 @@ describe('eBay Seller remaining error & edge branches (>95% coverage)', () => {
     await waitFor(() => expect(apiClient.rotateTempEbayImage).toHaveBeenCalledWith('img-man', 270, 168));
     fireEvent.click(screen.getByLabelText('Rotate man.jpg right'));
     fireEvent.click(screen.getByLabelText('Maximize man.jpg'));
-    fireEvent.click(screen.getByRole('button', { name: /↻ Rotate 90°/i }));
+    fireEvent.click(screen.getByRole('button', { name: /↻ 90° Right/i }));
     fireEvent.click(screen.getByLabelText('Close maximized image'));
 
     // EbaySellerTool end-to-end verify toggle & lightbox replaceImage
@@ -1022,7 +1052,7 @@ describe('eBay Seller remaining error & edge branches (>95% coverage)', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: /Verify ITEM-1/i }));
     await waitFor(() => expect(screen.getByText(/Marked ITEM-1 as verified/i)).toBeInTheDocument());
     fireEvent.click(screen.getByLabelText('Maximize image for ITEM-1'));
-    fireEvent.click(screen.getByRole('button', { name: /↻ Rotate 90°/i }));
+    fireEvent.click(screen.getByRole('button', { name: /↻ 90° Right/i }));
     await waitFor(() => expect(screen.getByText(/Updated photo #1 for ITEM-1/i)).toBeInTheDocument());
     fireEvent.click(screen.getByLabelText('Close maximized image'));
 
@@ -1078,7 +1108,7 @@ describe('eBay Seller remaining error & edge branches (>95% coverage)', () => {
     );
     fireEvent.click(screen.getByLabelText('Next fullscreen image'));
     fireEvent.click(screen.getByLabelText('Previous fullscreen image'));
-    fireEvent.click(screen.getByRole('button', { name: /↺ Rotate 90°/i }));
+    fireEvent.click(screen.getByRole('button', { name: /↺ 90° Left/i }));
     await waitFor(() => expect(screen.getByText(/Rotate fail/i)).toBeInTheDocument());
     fireEvent.click(screen.getByRole('button', { name: /✂ Crop/i }));
     fireEvent.change(screen.getByLabelText('Crop top percent'), { target: { value: '80' } });

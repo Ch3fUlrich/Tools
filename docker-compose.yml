@@ -16,6 +16,7 @@ services:
       - PUBLIC_BASE_URL=${PUBLIC_BASE_URL:-http://localhost:3001}
       - EBAY_CLIENT_ID=${EBAY_CLIENT_ID:-}
       - EBAY_CLIENT_SECRET=${EBAY_CLIENT_SECRET:-}
+      - EBAY_IMAGE_STORAGE_DIR=${EBAY_IMAGE_STORAGE_DIR:-/data/ebay-images}
       - DATABASE_URL=${DATABASE_URL:?set DATABASE_URL in .env - refusing to start on a default}
       - REDIS_URL=${REDIS_URL:-redis://redis:6379}
       - FRONTEND_URL=${FRONTEND_URL:-http://localhost:3000/}
@@ -28,6 +29,8 @@ services:
       # Development convenience: keep the email + password forms usable locally. Production
       # leaves this unset so Authelia is the only way in.
       - LOCAL_AUTH_ENABLED=${LOCAL_AUTH_ENABLED:-true}
+    volumes:
+      - ${EBAY_IMAGES_HOST_DIR:-./data/ebay-images}:/data/ebay-images
     depends_on:
       postgres:
         condition: service_healthy

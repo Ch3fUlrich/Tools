@@ -153,6 +153,11 @@ export const ImageLightboxModal: React.FC<ImageLightboxModalProps> = ({
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+          {busy && (
+            <span style={{ fontSize: '0.75rem', color: '#94a3b8', fontWeight: 600 }}>
+              Processing…
+            </span>
+          )}
           {canEdit && (
             <>
               <button
@@ -168,7 +173,7 @@ export const ImageLightboxModal: React.FC<ImageLightboxModalProps> = ({
                   fontWeight: 600,
                 }}
               >
-                ↺ Rotate 90°
+                ↺ 90° Left
               </button>
               <button
                 type="button"
@@ -183,7 +188,22 @@ export const ImageLightboxModal: React.FC<ImageLightboxModalProps> = ({
                   fontWeight: 600,
                 }}
               >
-                ↻ Rotate 90°
+                ↻ 90° Right
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleRotate(180)}
+                className="btn-ghost"
+                style={{
+                  color: '#f8fafc',
+                  borderColor: 'rgba(255,255,255,0.28)',
+                  padding: '0.35rem 0.7rem',
+                  fontSize: '0.78rem',
+                  fontWeight: 600,
+                }}
+              >
+                ⟳ 180°
               </button>
               <button
                 type="button"

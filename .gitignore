@@ -55,6 +55,9 @@ next-env.d.ts
 # Runtime logs
 *.log
 
+# Local persistent Docker bind mounts (e.g. eBay image blob storage)
+data/
+
 # Generated CI/build artifacts
 backend-deps.txt
 backend-metadata.json

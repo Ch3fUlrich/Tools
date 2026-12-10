@@ -11,9 +11,10 @@ docker compose up -d
 | Service | URL |
 |---------|-----|
 | Frontend (nginx) | http://localhost:8080 |
-| Backend (Axum) | http://localhost:3001 |
-| PostgreSQL | localhost:5432 |
-| Redis | localhost:6379 |
+| Backend (Axum) | http://localhost:${BACKEND_HOST_PORT:-3001} |
+| PostgreSQL | localhost:${POSTGRES_PORT:-5432} (`postgres-data` volume) |
+| eBay Photo Blobs | `./data/ebay-images` bind-mounted -> `/data/ebay-images` |
+| Redis | internal `redis:6379` (sessions / rate limits) |
 
 ```bash
 # Stop all services
@@ -38,6 +39,12 @@ All variables have sensible defaults for local development. Override via environ
 | `POSTGRES_PASSWORD` | `pass` | Postgres password (change in production!) |
 | `POSTGRES_DB` | `tools` | Postgres database name |
 | `POSTGRES_PORT` | `5432` | Host port mapped to Postgres |
+| `BACKEND_HOST_PORT` | `3001` | Host port mapped to the Axum backend (`3002` if `3001` is busy) |
+| `PUBLIC_BASE_URL` | `http://localhost:3001` | External base URL used in temporary public image links for eBay |
+| `EBAY_ENCRYPTION_KEY` | *(unset)* | 32+ char secret for AES-256-GCM encryption of stored API keys |
+| `EBAY_IMAGES_HOST_DIR` | `./data/ebay-images` | Host path bind-mounted into `/data/ebay-images` for compressed JPEG blobs |
+| `EBAY_IMAGE_STORAGE_DIR` | `/data/ebay-images` | In-container path for temporary image blobs (unset -> Postgres `BYTEA` fallback) |
+| `EBAY_CLIENT_ID` / `EBAY_CLIENT_SECRET` | *(unset)* | Optional server-wide read-only eBay Taxonomy/Browse API credentials |
 | `NGINX_PORT` | `8080` | Frontend host port |
 | `FRONTEND_URL` | `http://localhost:8080/` | Where the OIDC callback redirects the browser after login |
 | `OIDC_ISSUER` | *(unset)* | Authelia issuer URL, e.g. `https://auth.example.com` |
@@ -51,7 +58,13 @@ All variables have sensible defaults for local development. Override via environ
 ```env
 POSTGRES_PASSWORD=my-secret-password
 DATABASE_URL=postgres://tools:my-secret-password@postgres:5432/tools
-ALLOWED_ORIGINS=http://localhost:3000
+ALLOWED_ORIGINS=http://localhost:8080,http://localhost:3000
+BACKEND_HOST_PORT=3001
+NEXT_PUBLIC_API_URL=http://localhost:3001
+PUBLIC_BASE_URL=http://localhost:3001
+EBAY_ENCRYPTION_KEY=replace-with-a-32-plus-char-random-secret
+EBAY_IMAGES_HOST_DIR=./data/ebay-images
+EBAY_IMAGE_STORAGE_DIR=/data/ebay-images
 ```
 
 ---

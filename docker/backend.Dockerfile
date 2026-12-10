@@ -31,7 +31,8 @@ COPY backend/ ./
 RUN cargo build --release --target x86_64-unknown-linux-musl --locked
 
 # Strip DWARF debug info and symbol table — reduces binary by ~60 %
-RUN strip --strip-all target/x86_64-unknown-linux-musl/release/tools-backend
+RUN strip --strip-all target/x86_64-unknown-linux-musl/release/tools-backend && \
+    mkdir -p /ebay-images-dir && chown 65532:65532 /ebay-images-dir
 
 # ──────────────────────────────────────────────────────────────────────────────
 # Stage 2 — Tiny static healthcheck binary (Go 1.24, Alpine)
@@ -61,6 +62,9 @@ COPY --from=builder \
 
 # Static healthcheck binary (works in distroless — no sh available)
 COPY --from=hc-builder /healthcheck /app/healthcheck
+
+# Default bind-mount target for compressed eBay photo blobs (nonroot UID 65532)
+COPY --from=builder --chown=65532:65532 /ebay-images-dir /data/ebay-images
 
 EXPOSE 3001
 

@@ -996,13 +996,17 @@ export const EbaySellerTool: React.FC = () => {
             lightboxState.isDemo
               ? undefined
               : async (idx, newUrl) => {
-                  const nextUrls = lightboxState.item.imageUrls.map((u, i) =>
-                    i === idx ? newUrl : u
-                  );
-                  const updated = { ...lightboxState.item, imageUrls: nextUrls };
-                  await handleQuickSave(updated);
+                  const snapshot = lightboxState.item;
+                  const nextUrls = snapshot.imageUrls.map((u, i) => (i === idx ? newUrl : u));
+                  const updated = { ...snapshot, imageUrls: nextUrls };
                   setLightboxState((prev) => (prev ? { ...prev, item: updated } : null));
-                  setNotice(`Updated photo #${idx + 1} for ${updated.sku}.`);
+                  try {
+                    await handleQuickSave(updated);
+                    setNotice(`Updated photo #${idx + 1} for ${updated.sku}.`);
+                  } catch (err) {
+                    setLightboxState((prev) => (prev ? { ...prev, item: snapshot } : null));
+                    throw err;
+                  }
                 }
           }
         />

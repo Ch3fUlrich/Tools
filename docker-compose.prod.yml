@@ -55,6 +55,11 @@ services:
     environment:
       - RUST_LOG=info
       - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-http://localhost:3000,http://frontend:3000}
+      - EBAY_ENCRYPTION_KEY=${EBAY_ENCRYPTION_KEY:-}
+      - PUBLIC_BASE_URL=${PUBLIC_BASE_URL:-}
+      - EBAY_CLIENT_ID=${EBAY_CLIENT_ID:-}
+      - EBAY_CLIENT_SECRET=${EBAY_CLIENT_SECRET:-}
+      - EBAY_IMAGE_STORAGE_DIR=${EBAY_IMAGE_STORAGE_DIR:-/data/ebay-images}
       - DATABASE_URL=${DATABASE_URL:-postgres://tools:pass@postgres:5432/tools}
       - REDIS_URL=${REDIS_URL:-redis://redis:6379}
       # Where the browser is sent back to after a successful Authelia login.
@@ -69,6 +74,8 @@ services:
       # Email + password sign-in. Off unless explicitly enabled: Authelia is the only login
       # method this deployment offers.
       - LOCAL_AUTH_ENABLED=${LOCAL_AUTH_ENABLED:-false}
+    volumes:
+      - ${EBAY_IMAGES_HOST_DIR:-./data/ebay-images}:/data/ebay-images
     depends_on:
       postgres:
         condition: service_healthy

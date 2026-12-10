@@ -85,6 +85,7 @@ export const ListingEditorModal: React.FC<ListingEditorModalProps> = ({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
+  const [rotatingIdx, setRotatingIdx] = useState<number | null>(null);
 
   const activeRules = rulesByCat[categoryId];
 
@@ -789,16 +790,25 @@ export const ListingEditorModal: React.FC<ListingEditorModalProps> = ({
                             {tok && (
                               <button
                                 type="button"
+                                disabled={rotatingIdx !== null}
                                 aria-label={`Rotate photo ${idx + 1}`}
                                 title="Rotate 90° clockwise"
                                 onClick={async () => {
+                                  setRotatingIdx(idx);
                                   try {
                                     const rot = await rotateTempEbayImage(tok, 90);
-                                    setImageUrlsText(
-                                      parsedUrls.map((u, i) => (i === idx ? rot.publicUrl : u)).join('\n')
+                                    setImageUrlsText((prev) =>
+                                      prev
+                                        .split('\n')
+                                        .map((s) => s.trim())
+                                        .filter(Boolean)
+                                        .map((u, i) => (i === idx ? rot.publicUrl : u))
+                                        .join('\n')
                                     );
                                   } catch (err) {
                                     setError(err instanceof Error ? err.message : 'Rotate failed');
+                                  } finally {
+                                    setRotatingIdx(null);
                                   }
                                 }}
                                 style={{ fontSize: '0.7rem', color: 'var(--fg)', cursor: 'pointer', background: 'none', border: 'none', padding: 0 }}
@@ -828,8 +838,13 @@ export const ListingEditorModal: React.FC<ListingEditorModalProps> = ({
                       title={title || sku || 'Photo preview'}
                       onClose={() => setLightboxIdx(null)}
                       onReplaceImage={(idx, newUrl) => {
-                        setImageUrlsText(
-                          parsedUrls.map((u, i) => (i === idx ? newUrl : u)).join('\n')
+                        setImageUrlsText((prev) =>
+                          prev
+                            .split('\n')
+                            .map((s) => s.trim())
+                            .filter(Boolean)
+                            .map((u, i) => (i === idx ? newUrl : u))
+                            .join('\n')
                         );
                       }}
                     />
