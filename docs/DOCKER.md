@@ -73,6 +73,16 @@ EBAY_IMAGE_STORAGE_DIR=/data/ebay-images
 
 Uses pre-built images from GitHub Container Registry — no source code required.
 
+The published frontend image is built **same-origin** (empty `NEXT_PUBLIC_API_URL`): the browser
+calls `/api/...` on the page's own origin. Something must route that path to the backend:
+
+| Setup | `/api/*` reaches the backend through | Set |
+|-------|--------------------------------------|-----|
+| `docker-compose.prod.yml` as is | the frontend's own nginx (`location ^~ /api/`) | `API_UPSTREAM=http://backend:3001` (the compose default) |
+| A reverse proxy in front (Caddy, Traefik, …) | the proxy: `/api/*` → backend, the rest → frontend, prefix kept | leave `API_UPSTREAM` unset |
+
+`API_UPSTREAM` accepts only `http(s)://host[:port]`; anything else stops the container at start.
+
 ```bash
 # Start with defaults (port 8080, latest image)
 docker compose -f docker-compose.prod.yml up -d
@@ -182,7 +192,7 @@ Multi-stage build — 3 stages:
 - [ ] Place services on a private network — only expose ports 80/443 via a reverse proxy
 - [ ] Configure TLS termination at the reverse proxy level
 - [ ] Set `Secure` flag on session cookies (already set; ensure your proxy forwards HTTPS)
-- [ ] Set `NEXT_PUBLIC_API_URL` at build time so the generated CSP `connect-src` covers your API origin
+- [ ] Serve `/api/*` from the frontend's origin (reverse proxy or `API_UPSTREAM`); set `NEXT_PUBLIC_API_URL` at build time only for a cross-origin API, so the generated CSP `connect-src` covers it
 
 ---
 
@@ -192,7 +202,7 @@ Multi-stage build — 3 stages:
 |-------|----------|--------|
 | PR opened/updated | `ci.yml` | Tests, lint, build |
 | Push to `main` | `ci.yml` → `release.yml` | Semantic version bump, tag, GitHub Release |
-| Tag `v*.*.*` created | CD (publish) | Build + push multi-arch images to GHCR |
+| New release published | `release.yml` (job after the release) | Build + push `ghcr.io/ch3fulrich/tools-{backend,frontend}:vX.Y.Z` and `:latest` |
 | Push to `main` | `gh-pages.yml` | Deploy static demo to GitHub Pages |
 
 **Published images:**

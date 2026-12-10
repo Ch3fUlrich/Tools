@@ -18,7 +18,12 @@ export const EbayAgentGuide: React.FC = () => {
       });
   }, []);
 
-  const apiBase = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001';
+  // Images are built same-origin (empty NEXT_PUBLIC_API_URL), so the prompt names the origin
+  // the page was served from. Set after mount: the static export renders without `window`.
+  const [apiBase, setApiBase] = useState(process.env.NEXT_PUBLIC_API_URL || '');
+  useEffect(() => {
+    if (!process.env.NEXT_PUBLIC_API_URL) setApiBase(window.location.origin);
+  }, []);
   const agentPrompt = `You have access to the Tools eBay Seller API at ${apiBase}/api/tools/ebay.
 Authenticate every request with header: Authorization: Bearer <YOUR_TOOLS_PAT>
 1. Read ${apiBase}/api/tools/ebay/agent-guide and ${apiBase}/api/tools/ebay/options?marketplace=EBAY_DE for live endpoints, articleCreationRules, and canonical shipping tariffs.

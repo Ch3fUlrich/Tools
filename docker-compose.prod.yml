@@ -20,6 +20,9 @@ services:
       - "${NGINX_PORT:-8080}:${NGINX_PORT:-8080}"
     environment:
       - PORT=${NGINX_PORT:-8080}
+      # The image calls /api/... same-origin; this nginx forwards it to the backend. Unset it
+      # when a reverse proxy in front already routes /api/* to the backend.
+      - API_UPSTREAM=${API_UPSTREAM:-http://backend:3001}
     depends_on:
       - backend
     security_opt:
@@ -54,7 +57,7 @@ services:
       - "3001:3001"
     environment:
       - RUST_LOG=info
-      - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-http://localhost:3000,http://frontend:3000}
+      - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-http://localhost:${NGINX_PORT:-8080}}
       - EBAY_ENCRYPTION_KEY=${EBAY_ENCRYPTION_KEY:-}
       - PUBLIC_BASE_URL=${PUBLIC_BASE_URL:-}
       - EBAY_CLIENT_ID=${EBAY_CLIENT_ID:-}

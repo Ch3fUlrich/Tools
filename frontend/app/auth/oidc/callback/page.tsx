@@ -30,7 +30,7 @@ export default function OIDCLoginCallback() {
         }
 
         // Exchange the code for tokens
-        const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001'}/api/auth/oidc/callback`, {
+        const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || ''}/api/auth/oidc/callback`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
