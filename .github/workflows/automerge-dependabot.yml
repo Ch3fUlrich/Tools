@@ -1,7 +1,12 @@
 name: Automerge Dependabot
 
+# `pull_request`, not `pull_request_target`: GitHub restricts `pull_request_target` on public
+# repositories by default, and every run since 2026-12-07 ended in `startup_failure` with
+# "GitHub restricts `pull_request_target` on public repositories by default". For PRs opened by
+# Dependabot, `pull_request` runs get a GITHUB_TOKEN whose scope the `permissions:` block below
+# may raise, which is all this job needs (GitHub's documented fetch-metadata auto-merge pattern).
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, reopened, synchronize]
     branches: [ main ]
 
@@ -13,7 +18,8 @@ permissions:
 jobs:
   automerge-low-risk-updates:
     runs-on: ubuntu-latest
-    if: github.actor == 'dependabot[bot]'
+    # Both: a human pushing onto a Dependabot branch must not get their commit auto-approved.
+    if: github.actor == 'dependabot[bot]' && github.event.pull_request.user.login == 'dependabot[bot]'
     steps:
       - name: Fetch Dependabot metadata
         id: metadata
