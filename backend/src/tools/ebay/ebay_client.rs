@@ -863,6 +863,7 @@ mod tests {
             image_urls: vec!["https://example.com/1.jpg".to_string()],
             shipping_service: None,
             shipping_cost: None,
+            verified: false,
             listing_status: ListingStatus::Pending,
             ebay_item_id: String::new(),
             ebay_offer_id: String::new(),

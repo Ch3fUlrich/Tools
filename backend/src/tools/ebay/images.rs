@@ -28,8 +28,93 @@ pub struct ProcessedImage {
     pub height: u32,
 }
 
-pub fn inspect_image(bytes: &[u8]) -> Result<ImageInfo, String> {
+/// Read JPEG EXIF Orientation tag (IFD0 tag 0x0112) without external crate dependencies.
+pub fn read_jpeg_exif_orientation(bytes: &[u8]) -> Option<u16> {
+    if bytes.len() < 4 || bytes[0] != 0xff || bytes[1] != 0xd8 {
+        return None;
+    }
+    let mut i = 2;
+    while i + 4 <= bytes.len() {
+        if bytes[i] != 0xff {
+            break;
+        }
+        let marker = bytes[i + 1];
+        i += 2;
+        if marker == 0xd9 || marker == 0xda {
+            break;
+        }
+        if i + 2 > bytes.len() {
+            break;
+        }
+        let seg_len = u16::from_be_bytes([bytes[i], bytes[i + 1]]) as usize;
+        if seg_len < 2 || i + seg_len > bytes.len() {
+            break;
+        }
+        if marker == 0xe1 && seg_len >= 8 && &bytes[i + 2..i + 8] == b"Exif\0\0" {
+            let tiff = &bytes[i + 8..i + seg_len];
+            if tiff.len() < 8 {
+                return None;
+            }
+            let little_endian = match &tiff[0..2] {
+                b"II" => true,
+                b"MM" => false,
+                _ => return None,
+            };
+            let read_u16 = |off: usize| -> Option<u16> {
+                let slice = tiff.get(off..off + 2)?;
+                Some(if little_endian {
+                    u16::from_le_bytes([slice[0], slice[1]])
+                } else {
+                    u16::from_be_bytes([slice[0], slice[1]])
+                })
+            };
+            let read_u32 = |off: usize| -> Option<u32> {
+                let slice = tiff.get(off..off + 4)?;
+                Some(if little_endian {
+                    u32::from_le_bytes([slice[0], slice[1], slice[2], slice[3]])
+                } else {
+                    u32::from_be_bytes([slice[0], slice[1], slice[2], slice[3]])
+                })
+            };
+            let ifd0_offset = read_u32(4)? as usize;
+            let count = read_u16(ifd0_offset)? as usize;
+            for entry in 0..count {
+                let entry_off = ifd0_offset + 2 + entry * 12;
+                let tag = read_u16(entry_off)?;
+                if tag == 0x0112 {
+                    return read_u16(entry_off + 8);
+                }
+            }
+            return None;
+        }
+        i += seg_len;
+    }
+    None
+}
+
+fn apply_exif_orientation(img: image::DynamicImage, orientation: u16) -> image::DynamicImage {
+    match orientation {
+        2 => img.fliph(),
+        3 => img.rotate180(),
+        4 => img.flipv(),
+        5 => img.rotate90().fliph(),
+        6 => img.rotate90(),
+        7 => img.rotate270().fliph(),
+        8 => img.rotate270(),
+        _ => img,
+    }
+}
+
+fn decode_oriented_image(bytes: &[u8]) -> Result<image::DynamicImage, String> {
     let img = image::load_from_memory(bytes).map_err(|e| format!("Invalid image data: {e}"))?;
+    Ok(match read_jpeg_exif_orientation(bytes) {
+        Some(orient) => apply_exif_orientation(img, orient),
+        None => img,
+    })
+}
+
+pub fn inspect_image(bytes: &[u8]) -> Result<ImageInfo, String> {
+    let img = decode_oriented_image(bytes)?;
     let (width, height) = img.dimensions();
     let megapixels = ((width as f64 * height as f64) / 1_000_000.0 * 100.0).round() / 100.0;
     Ok(ImageInfo {
@@ -57,8 +142,23 @@ fn encode_jpeg(img: &image::DynamicImage, max_edge: u32) -> Result<ProcessedImag
 }
 
 pub fn prepare_jpeg(bytes: &[u8], max_edge: u32) -> Result<ProcessedImage, String> {
-    let img = image::load_from_memory(bytes).map_err(|e| format!("Invalid image data: {e}"))?;
+    let img = decode_oriented_image(bytes)?;
     encode_jpeg(&img, max_edge)
+}
+
+pub fn rotate_image(bytes: &[u8], degrees: i32, max_edge: u32) -> Result<ProcessedImage, String> {
+    let norm = degrees.rem_euclid(360);
+    if !matches!(norm, 0 | 90 | 180 | 270) {
+        return Err("Rotation degrees must be a multiple of 90 (0, 90, 180, 270)".to_string());
+    }
+    let img = decode_oriented_image(bytes)?;
+    let rotated = match norm {
+        90 => img.rotate90(),
+        180 => img.rotate180(),
+        270 => img.rotate270(),
+        _ => img,
+    };
+    encode_jpeg(&rotated, max_edge)
 }
 
 pub fn crop_image(
@@ -72,7 +172,7 @@ pub fn crop_image(
     if ![left, top, right, bottom].iter().all(|v| v.is_finite()) {
         return Err("Crop coordinates must be finite numbers".to_string());
     }
-    let img = image::load_from_memory(bytes).map_err(|e| format!("Invalid image data: {e}"))?;
+    let img = decode_oriented_image(bytes)?;
     let (w, h) = img.dimensions();
     let is_fractional = [left, top, right, bottom].iter().all(|&v| (0.0..=1.0).contains(&v));
 
@@ -109,7 +209,7 @@ pub fn split_grid(
     if columns == 0 || rows == 0 || columns > 10 || rows > 10 {
         return Err("columns and rows must be between 1 and 10".to_string());
     }
-    let img = image::load_from_memory(bytes).map_err(|e| format!("Invalid image data: {e}"))?;
+    let img = decode_oriented_image(bytes)?;
     let (w, h) = img.dimensions();
     if w < columns || h < rows {
         return Err("Image is too small for requested grid split".to_string());
@@ -244,5 +344,32 @@ mod tests {
         assert!(validate_external_image_url("https://10.0.0.1/a.jpg").is_err());
         assert!(validate_external_image_url("https://localhost/a.jpg").is_err());
         assert!(validate_external_image_url("https://user:pass@example.com/a.jpg").is_err());
+    }
+
+    #[test]
+    fn test_rotate_image_and_exif_orientation() {
+        let png = sample_png_bytes(300, 150);
+        let r90 = rotate_image(&png, 90, DEFAULT_MAX_EDGE_PX).unwrap();
+        assert_eq!((r90.width, r90.height), (150, 300));
+        let r180 = rotate_image(&png, 180, DEFAULT_MAX_EDGE_PX).unwrap();
+        assert_eq!((r180.width, r180.height), (300, 150));
+        let r_neg90 = rotate_image(&png, -90, DEFAULT_MAX_EDGE_PX).unwrap();
+        assert_eq!((r_neg90.width, r_neg90.height), (150, 300));
+        assert!(rotate_image(&png, 45, DEFAULT_MAX_EDGE_PX).is_err());
+
+        // Minimal JPEG with APP1 EXIF Orientation = 6 (90 CW)
+        let mut fake_exif_jpeg = vec![0xff, 0xd8, 0xff, 0xe1, 0x00, 30];
+        fake_exif_jpeg.extend_from_slice(b"Exif\0\0");
+        fake_exif_jpeg.extend_from_slice(b"II"); // little-endian
+        fake_exif_jpeg.extend_from_slice(&42u16.to_le_bytes());
+        fake_exif_jpeg.extend_from_slice(&8u32.to_le_bytes()); // IFD0 at 8
+        fake_exif_jpeg.extend_from_slice(&1u16.to_le_bytes()); // 1 entry
+        fake_exif_jpeg.extend_from_slice(&0x0112u16.to_le_bytes()); // Orientation
+        fake_exif_jpeg.extend_from_slice(&3u16.to_le_bytes()); // SHORT
+        fake_exif_jpeg.extend_from_slice(&1u32.to_le_bytes()); // count
+        fake_exif_jpeg.extend_from_slice(&6u16.to_le_bytes()); // value = 6
+        fake_exif_jpeg.extend_from_slice(&0u16.to_le_bytes());
+        assert_eq!(read_jpeg_exif_orientation(&fake_exif_jpeg), Some(6));
+        assert_eq!(read_jpeg_exif_orientation(&png), None);
     }
 }

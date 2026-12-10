@@ -73,6 +73,8 @@ pub struct EbayItem {
     pub shipping_service: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shipping_cost: Option<f64>,
+    #[serde(default)]
+    pub verified: bool,
     #[serde(default = "default_listing_status")]
     pub listing_status: ListingStatus,
     #[serde(default)]

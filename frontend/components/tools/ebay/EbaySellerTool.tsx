@@ -34,6 +34,7 @@ import type {
 import AiPhotoIntake from './AiPhotoIntake';
 import EbayAgentGuide from './EbayAgentGuide';
 import EbaySettingsPanel from './EbaySettingsPanel';
+import ImageLightboxModal from './ImageLightboxModal';
 import ListingEditorModal from './ListingEditorModal';
 import ListingGridView from './ListingGridView';
 import ListingPreviewCard from './ListingPreviewCard';
@@ -53,6 +54,11 @@ export const EbaySellerTool: React.FC = () => {
   const [tempImages, setTempImages] = useState<TempImage[]>([]);
   const [demoItems, setDemoItems] = useState<EbayItem[]>(DEMO_EBAY_ITEMS);
   const [loadingExamples, setLoadingExamples] = useState(false);
+  const [lightboxState, setLightboxState] = useState<{
+    item: EbayItem;
+    index: number;
+    isDemo: boolean;
+  } | null>(null);
 
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'pending' | 'listed' | 'failed'>('all');
@@ -255,8 +261,23 @@ export const EbaySellerTool: React.FC = () => {
       imageUrls: item.imageUrls,
       shippingService: item.shippingService ?? null,
       shippingCost: item.shippingCost ?? null,
+      verified: item.verified ?? false,
     });
     await loadWorkspace();
+  };
+
+  const handleToggleVerify = async (item: EbayItem) => {
+    const nextVerified = !item.verified;
+    try {
+      await handleQuickSave({ ...item, verified: nextVerified });
+      setNotice(
+        nextVerified
+          ? `Marked ${item.sku} as verified.`
+          : `Cleared verification for ${item.sku}.`
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update verification');
+    }
   };
 
   const handleUpdateShipping = async (
@@ -556,6 +577,16 @@ export const EbaySellerTool: React.FC = () => {
                             : `Demo: reset shipping for ${target.sku} to account default.`
                         );
                       }}
+                      onToggleVerify={(target) => {
+                        setDemoItems((prev) =>
+                          prev.map((it) =>
+                            it.sku === target.sku ? { ...it, verified: !it.verified } : it
+                          )
+                        );
+                      }}
+                      onMaximizeImage={(target, index) =>
+                        setLightboxState({ item: target, index, isDemo: true })
+                      }
                       publishing={false}
                     />
                   ))}
@@ -585,6 +616,16 @@ export const EbaySellerTool: React.FC = () => {
                         : `Demo: reset shipping for ${target.sku} to account default.`
                     );
                   }}
+                  onToggleVerify={(target) => {
+                    setDemoItems((prev) =>
+                      prev.map((it) =>
+                        it.sku === target.sku ? { ...it, verified: !it.verified } : it
+                      )
+                    );
+                  }}
+                  onMaximizeImage={(target, index) =>
+                    setLightboxState({ item: target, index, isDemo: true })
+                  }
                 />
               ) : (
                 <ListingTableView
@@ -605,6 +646,16 @@ export const EbaySellerTool: React.FC = () => {
                     setDemoItems((prev) => prev.filter((it) => it.sku !== sku));
                     setNotice(`Demo: removed ${sku} from preview.`);
                   }}
+                  onToggleVerify={(target) => {
+                    setDemoItems((prev) =>
+                      prev.map((it) =>
+                        it.sku === target.sku ? { ...it, verified: !it.verified } : it
+                      )
+                    );
+                  }}
+                  onMaximizeImage={(target, index) =>
+                    setLightboxState({ item: target, index, isDemo: true })
+                  }
                 />
               )}
             </div>
@@ -853,6 +904,10 @@ export const EbaySellerTool: React.FC = () => {
                       onDelete={handleDelete}
                       onPublishOne={(sku) => handlePublish([sku])}
                       onUpdateShipping={handleUpdateShipping}
+                      onToggleVerify={handleToggleVerify}
+                      onMaximizeImage={(target, index) =>
+                        setLightboxState({ item: target, index, isDemo: false })
+                      }
                       publishing={publishing}
                     />
                   ))}
@@ -866,6 +921,10 @@ export const EbaySellerTool: React.FC = () => {
                   onEdit={(it) => setEditingItem(it)}
                   onDelete={handleDelete}
                   onUpdateShipping={handleUpdateShipping}
+                  onToggleVerify={handleToggleVerify}
+                  onMaximizeImage={(target, index) =>
+                    setLightboxState({ item: target, index, isDemo: false })
+                  }
                 />
               ) : (
                 <ListingTableView
@@ -876,6 +935,10 @@ export const EbaySellerTool: React.FC = () => {
                   onQuickSave={handleQuickSave}
                   onEdit={(it) => setEditingItem(it)}
                   onDelete={handleDelete}
+                  onToggleVerify={handleToggleVerify}
+                  onMaximizeImage={(target, index) =>
+                    setLightboxState({ item: target, index, isDemo: false })
+                  }
                 />
               )}
             </div>
@@ -919,6 +982,28 @@ export const EbaySellerTool: React.FC = () => {
           onClose={() => setEditingItem(undefined)}
           onRulesLoaded={(rules) =>
             setRulesByCat((prev) => ({ ...prev, [rules.categoryId]: rules }))
+          }
+        />
+      )}
+
+      {lightboxState && (
+        <ImageLightboxModal
+          images={lightboxState.item.imageUrls}
+          initialIndex={lightboxState.index}
+          title={lightboxState.item.title}
+          onClose={() => setLightboxState(null)}
+          onReplaceImage={
+            lightboxState.isDemo
+              ? undefined
+              : async (idx, newUrl) => {
+                  const nextUrls = lightboxState.item.imageUrls.map((u, i) =>
+                    i === idx ? newUrl : u
+                  );
+                  const updated = { ...lightboxState.item, imageUrls: nextUrls };
+                  await handleQuickSave(updated);
+                  setLightboxState((prev) => (prev ? { ...prev, item: updated } : null));
+                  setNotice(`Updated photo #${idx + 1} for ${updated.sku}.`);
+                }
           }
         />
       )}

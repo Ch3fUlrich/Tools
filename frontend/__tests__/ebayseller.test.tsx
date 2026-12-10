@@ -44,6 +44,7 @@ vi.mock('@/lib/api/client', () => ({
   listTempEbayImages: vi.fn(),
   uploadTempEbayImage: vi.fn(),
   cropTempEbayImage: vi.fn(),
+  rotateTempEbayImage: vi.fn(),
   splitTempEbayImage: vi.fn(),
   deleteTempEbayImage: vi.fn(),
   checkEbayImageUrls: vi.fn(),

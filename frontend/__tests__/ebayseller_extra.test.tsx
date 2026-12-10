@@ -51,6 +51,7 @@ vi.mock('@/lib/api/client', () => ({
   listTempEbayImages: vi.fn(),
   uploadTempEbayImage: vi.fn(),
   cropTempEbayImage: vi.fn(),
+  rotateTempEbayImage: vi.fn(),
   splitTempEbayImage: vi.fn(),
   deleteTempEbayImage: vi.fn(),
   checkEbayImageUrls: vi.fn(),
@@ -770,5 +771,337 @@ describe('eBay Seller remaining error & edge branches (>95% coverage)', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /Load 3 Example Listings/i }));
     await waitFor(() => expect(apiClient.createEbayItem).toHaveBeenCalledTimes(4));
+  });
+
+  it('covers verified green checkbox & border, maximize lightbox rotate/crop, AI auto-rotate/category, and editor auto-category', async () => {
+    const toggleVerifyMock = vi.fn();
+    const maximizeMock = vi.fn();
+    const verifiedItem: EbayItem = {
+      ...baseItem,
+      sku: 'VERIFIED-1',
+      verified: true,
+      imageUrls: [
+        'http://localhost:3002/api/tools/ebay/images/tok-abc',
+        'http://localhost:3002/api/tools/ebay/images/tok-def',
+      ],
+    };
+
+    const { rerender } = render(
+      <div>
+        <ListingPreviewCard
+          item={verifiedItem}
+          issues={[]}
+          settings={baseSettings}
+          onEdit={vi.fn()}
+          onDelete={vi.fn()}
+          onToggleVerify={toggleVerifyMock}
+          onMaximizeImage={maximizeMock}
+        />
+        <ListingGridView
+          items={[verifiedItem]}
+          issuesBySku={{}}
+          settings={baseSettings}
+          options={DEFAULT_EBAY_OPTIONS}
+          onEdit={vi.fn()}
+          onDelete={vi.fn()}
+          onUpdateShipping={vi.fn()}
+          onToggleVerify={toggleVerifyMock}
+          onMaximizeImage={maximizeMock}
+        />
+        <ListingTableView
+          items={[verifiedItem]}
+          issuesBySku={{}}
+          settings={baseSettings}
+          onQuickSave={vi.fn()}
+          onEdit={vi.fn()}
+          onDelete={vi.fn()}
+          onToggleVerify={toggleVerifyMock}
+          onMaximizeImage={maximizeMock}
+        />
+      </div>
+    );
+
+    expect(screen.getByTestId('preview-card-VERIFIED-1')).toHaveAttribute('data-verified', 'true');
+    expect(screen.getByTestId('grid-card-VERIFIED-1')).toHaveAttribute('data-verified', 'true');
+    const verifyCheckboxes = screen.getAllByRole('checkbox', { name: /Unverify VERIFIED-1/i });
+    expect(verifyCheckboxes).toHaveLength(3);
+    fireEvent.click(verifyCheckboxes[0]);
+    expect(toggleVerifyMock).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getAllByLabelText('Maximize image for VERIFIED-1')[0]);
+    expect(maximizeMock).toHaveBeenCalledWith(verifiedItem, 0);
+
+    // Lightbox modal: navigate, rotate left/right, open crop and apply crop
+    vi.mocked(apiClient.rotateTempEbayImage).mockResolvedValue({
+      ...tempImg,
+      publicUrl: 'http://localhost:3002/api/tools/ebay/images/tok-rot',
+    });
+    vi.mocked(apiClient.cropTempEbayImage).mockResolvedValue({
+      ...tempImg,
+      publicUrl: 'http://localhost:3002/api/tools/ebay/images/tok-crop',
+    });
+    const onReplaceImage = vi.fn();
+    const onCloseLightbox = vi.fn();
+
+    const { default: ImageLightboxModal } = await import('@/components/tools/ebay/ImageLightboxModal');
+    rerender(
+      <ImageLightboxModal
+        images={verifiedItem.imageUrls}
+        initialIndex={0}
+        title="Oculus Quest 2"
+        onClose={onCloseLightbox}
+        onReplaceImage={onReplaceImage}
+      />
+    );
+
+    expect(screen.getByText('1 / 2')).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'ArrowRight' });
+    expect(screen.getByText('2 / 2')).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'ArrowLeft' });
+    expect(screen.getByText('1 / 2')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /↺ Rotate 90°/i }));
+    await waitFor(() =>
+      expect(apiClient.rotateTempEbayImage).toHaveBeenCalledWith('tok-abc', 270)
+    );
+    await waitFor(() =>
+      expect(onReplaceImage).toHaveBeenCalledWith(0, 'http://localhost:3002/api/tools/ebay/images/tok-rot')
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /↻ Rotate 90°/i }));
+    await waitFor(() =>
+      expect(apiClient.rotateTempEbayImage).toHaveBeenCalledWith('tok-abc', 90)
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /✂ Crop/i }));
+    expect(screen.getByTestId('crop-overlay-box')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Crop left percent'), { target: { value: '10' } });
+    fireEvent.change(screen.getByLabelText('Crop right percent'), { target: { value: '80' } });
+    fireEvent.click(screen.getByRole('button', { name: /Apply Crop/i }));
+    await waitFor(() =>
+      expect(apiClient.cropTempEbayImage).toHaveBeenCalledWith('tok-abc', {
+        left: 0.1,
+        top: 0.05,
+        right: 0.8,
+        bottom: 0.95,
+      })
+    );
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onCloseLightbox).toHaveBeenCalled();
+
+    // AI Photo Intake auto-rotate (90 deg) + pre-populated categoryId
+    vi.mocked(apiClient.analyzeEbayPhotos).mockResolvedValue({
+      articles: [
+        {
+          sku: 'OCULUS-QUEST-2',
+          title: 'Oculus Quest 2 VR Headset',
+          titleEn: 'Oculus Quest 2',
+          brand: 'Meta',
+          model: 'Quest 2',
+          condition: 'USED_EXCELLENT',
+          conditionDescription: 'Clean',
+          description: '<p>VR</p>',
+          categoryId: '183068',
+          categoryName: 'VR-Brillen',
+          categoryQuery: 'Oculus Quest 2',
+          priceQuery: 'Oculus Quest 2',
+          estimatedPrice: 180,
+          suggestedStartPrice: 90,
+          aspects: { Marke: ['Meta'] },
+          sourceImageIndex: 0,
+          cropBox: [0, 0, 1, 1],
+          rotationDegrees: 90,
+        },
+      ],
+    });
+    vi.mocked(apiClient.createEbayItem).mockResolvedValue({ item: verifiedItem });
+    const onItemSaved = vi.fn().mockResolvedValue(undefined);
+    const onTempChange = vi.fn();
+
+    rerender(
+      <AiPhotoIntake
+        tempImages={[{ ...tempImg, id: 'img-oculus', filename: 'oculus.jpg' }]}
+        onTempImagesChange={onTempChange}
+        onItemSaved={onItemSaved}
+      />
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /^Select All$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Detect Articles & Draft Listings/i }));
+    await waitFor(() => expect(screen.getByText(/Auto-rotate 90°/)).toBeInTheDocument());
+    expect(screen.getByText(/Cat #183068/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Save Article to Catalog/i }));
+    await waitFor(() =>
+      expect(apiClient.rotateTempEbayImage).toHaveBeenCalledWith('img-oculus', 90, 168)
+    );
+    await waitFor(() =>
+      expect(apiClient.createEbayItem).toHaveBeenCalledWith(
+        expect.objectContaining({ categoryId: '183068' })
+      )
+    );
+
+    // Editor modal: Auto category lookup
+    vi.mocked(apiClient.searchEbayCategories).mockResolvedValue({
+      suggestions: [{ categoryId: '183068', categoryName: 'VR-Brillen', path: 'VR > Headsets' }],
+    });
+    vi.mocked(apiClient.getEbayCategoryRules).mockResolvedValue({
+      rules: {
+        categoryId: '183068',
+        conditionIds: ['3000'],
+        conditionRequired: true,
+        requiredAspects: [],
+        singleValueAspects: [],
+        multiValueAspects: [],
+        selectionOnlyValues: {},
+      },
+      cached: false,
+    });
+
+    rerender(
+      <ListingEditorModal
+        initialItem={{ ...baseItem, categoryId: '', title: 'Oculus Quest 2' }}
+        rulesByCat={{}}
+        onSave={vi.fn()}
+        onClose={vi.fn()}
+      />
+    );
+    fireEvent.click(screen.getByRole('button', { name: /^Auto$/i }));
+    await waitFor(() =>
+      expect((screen.getByLabelText('Category ID') as HTMLInputElement).value).toBe('183068')
+    );
+
+    // Editor thumbnail rotate & maximize lightbox
+    rerender(
+      <ListingEditorModal
+        key="editor-photo-actions"
+        initialItem={{
+          ...baseItem,
+          imageUrls: ['http://localhost:3002/api/tools/ebay/images/tok-1'],
+        }}
+        rulesByCat={{}}
+        onSave={vi.fn()}
+        onClose={vi.fn()}
+      />
+    );
+    fireEvent.click(screen.getByLabelText('Rotate photo 1'));
+    await waitFor(() => expect(apiClient.rotateTempEbayImage).toHaveBeenCalledWith('tok-1', 90));
+    fireEvent.click(screen.getByLabelText('Maximize photo 1'));
+    fireEvent.click(screen.getByRole('button', { name: /↻ Rotate 90°/i }));
+    fireEvent.click(screen.getByLabelText('Close maximized image'));
+
+    // AiPhotoIntake manual rotate buttons & lightbox maximize
+    rerender(
+      <AiPhotoIntake
+        tempImages={[{ ...tempImg, id: 'img-man', filename: 'man.jpg', publicUrl: 'http://localhost:3002/api/tools/ebay/images/tok-man' }]}
+        onTempImagesChange={onTempChange}
+        onItemSaved={onItemSaved}
+      />
+    );
+    fireEvent.click(screen.getByLabelText('Rotate man.jpg left'));
+    await waitFor(() => expect(apiClient.rotateTempEbayImage).toHaveBeenCalledWith('img-man', 270, 168));
+    fireEvent.click(screen.getByLabelText('Rotate man.jpg right'));
+    fireEvent.click(screen.getByLabelText('Maximize man.jpg'));
+    fireEvent.click(screen.getByRole('button', { name: /↻ Rotate 90°/i }));
+    fireEvent.click(screen.getByLabelText('Close maximized image'));
+
+    // EbaySellerTool end-to-end verify toggle & lightbox replaceImage
+    vi.mocked(apiClient.listEbayItems).mockResolvedValue({
+      items: [{ ...baseItem, imageUrls: ['http://localhost:3002/api/tools/ebay/images/tok-main'] }],
+      issues: [],
+      rules: {},
+    });
+    vi.mocked(apiClient.updateEbayItem).mockResolvedValue({ item: { ...baseItem, verified: true } });
+
+    rerender(
+      <TestWrapper>
+        <EbaySellerTool />
+      </TestWrapper>
+    );
+    await waitFor(() => expect(screen.getByTestId('preview-card-ITEM-1')).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('checkbox', { name: /Verify ITEM-1/i }));
+    await waitFor(() => expect(screen.getByText(/Marked ITEM-1 as verified/i)).toBeInTheDocument());
+    fireEvent.click(screen.getByLabelText('Maximize image for ITEM-1'));
+    fireEvent.click(screen.getByRole('button', { name: /↻ Rotate 90°/i }));
+    await waitFor(() => expect(screen.getByText(/Updated photo #1 for ITEM-1/i)).toBeInTheDocument());
+    fireEvent.click(screen.getByLabelText('Close maximized image'));
+
+    fireEvent.click(screen.getByRole('button', { name: /^Compact Grid$/i }));
+    fireEvent.click(screen.getByRole('checkbox', { name: /Verify ITEM-1/i }));
+    fireEvent.click(screen.getByLabelText('Maximize image for ITEM-1'));
+    fireEvent.click(screen.getByLabelText('Close maximized image'));
+
+    // Also test Table verify/maximize + img clicks + Lightbox error/nav/backdrop paths + Auto empty/error
+    fireEvent.click(screen.getByRole('button', { name: /^Table$/i }));
+    fireEvent.click(screen.getByRole('checkbox', { name: /Verify ITEM-1/i }));
+    fireEvent.click(screen.getByAltText(baseItem.title));
+    fireEvent.click(screen.getByLabelText('Close maximized image'));
+
+    // Demo verify & maximize across Cards, Grid, Table
+    mockIsAuthenticated = false;
+    rerender(
+      <TestWrapper>
+        <EbaySellerTool />
+      </TestWrapper>
+    );
+    fireEvent.click(screen.getByRole('button', { name: /^Preview Cards$/i }));
+    fireEvent.click(screen.getByRole('checkbox', { name: /Verify DEMO-MTB-DROPPER/i }));
+    fireEvent.click(screen.getByLabelText('Maximize image for DEMO-MTB-DROPPER'));
+    fireEvent.click(screen.getByLabelText('Close maximized image'));
+
+    fireEvent.click(screen.getByRole('button', { name: /^Compact Grid$/i }));
+    fireEvent.click(screen.getByRole('checkbox', { name: /Verify DEMO-HEADPHONES-ANC/i }));
+    fireEvent.click(screen.getByLabelText('Maximize image for DEMO-HEADPHONES-ANC'));
+    fireEvent.click(screen.getByLabelText('Close maximized image'));
+
+    fireEvent.click(screen.getByRole('button', { name: /^Table$/i }));
+    fireEvent.click(screen.getByRole('checkbox', { name: /Verify DEMO-BIKE-PICKUP/i }));
+    fireEvent.click(screen.getByAltText('Enduro Fully Mountainbike 27,5 Zoll Shimano 12-fach Rahmen M'));
+    fireEvent.click(screen.getByLabelText('Close maximized image'));
+
+    // Lightbox error & nav button branches
+    const { default: Lightbox } = await import('@/components/tools/ebay/ImageLightboxModal');
+    vi.mocked(apiClient.rotateTempEbayImage).mockRejectedValueOnce(new Error('Rotate fail'));
+    vi.mocked(apiClient.cropTempEbayImage).mockRejectedValueOnce(new Error('Crop fail'));
+    const onCloseLb = vi.fn();
+    rerender(
+      <Lightbox
+        images={[
+          'http://localhost:3002/api/tools/ebay/images/tok-1',
+          'http://localhost:3002/api/tools/ebay/images/tok-2',
+        ]}
+        initialIndex={0}
+        title="Test"
+        onClose={onCloseLb}
+        onReplaceImage={vi.fn()}
+      />
+    );
+    fireEvent.click(screen.getByLabelText('Next fullscreen image'));
+    fireEvent.click(screen.getByLabelText('Previous fullscreen image'));
+    fireEvent.click(screen.getByRole('button', { name: /↺ Rotate 90°/i }));
+    await waitFor(() => expect(screen.getByText(/Rotate fail/i)).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: /✂ Crop/i }));
+    fireEvent.change(screen.getByLabelText('Crop top percent'), { target: { value: '80' } });
+    fireEvent.change(screen.getByLabelText('Crop bottom percent'), { target: { value: '80' } });
+    fireEvent.click(screen.getByRole('button', { name: /Apply Crop/i }));
+    expect(screen.getByText(/must exceed/i)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Crop bottom percent'), { target: { value: '95' } });
+    fireEvent.click(screen.getByRole('button', { name: /Apply Crop/i }));
+    await waitFor(() => expect(screen.getByText(/Crop fail/i)).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('dialog'));
+    expect(onCloseLb).toHaveBeenCalled();
+
+    // Editor Auto empty-title branch
+    rerender(
+      <ListingEditorModal
+        key="editor-empty-auto"
+        initialItem={{ ...baseItem, title: '', brand: '', model: '', categoryId: '' }}
+        rulesByCat={{}}
+        onSave={vi.fn()}
+        onClose={vi.fn()}
+      />
+    );
+    fireEvent.click(screen.getByRole('button', { name: /^Auto$/i }));
+    expect(screen.getByText(/Enter a title or brand first/i)).toBeInTheDocument();
   });
 });

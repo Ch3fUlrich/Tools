@@ -120,5 +120,6 @@ export function toUpsertPayload(item: EbayItem): UpsertEbayItemPayload {
     imageUrls: item.imageUrls,
     shippingService: item.shippingService ?? null,
     shippingCost: item.shippingCost ?? null,
+    verified: item.verified ?? false,
   };
 }

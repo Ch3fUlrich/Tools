@@ -263,6 +263,22 @@ export async function cropTempEbayImage(
   );
 }
 
+export async function rotateTempEbayImage(
+  idOrToken: string,
+  degrees: number,
+  ttlHours?: number
+): Promise<TempImage> {
+  return ebayFetch(
+    `${BASE}/images/${encodeURIComponent(idOrToken)}/rotate`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ degrees, ...(ttlHours != null ? { ttlHours } : {}) }),
+    },
+    'Image rotation failed'
+  );
+}
+
 export async function splitTempEbayImage(
   id: string,
   columns: number,

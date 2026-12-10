@@ -1,3 +1,4 @@
+use super::CategorySuggestion;
 use serde::Serialize;
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -354,6 +355,251 @@ pub fn catalogue_for_marketplace(marketplace_id: &str) -> EbayOptionsCatalogue {
     }
 }
 
+struct LocalCategoryEntry {
+    id: &'static str,
+    name: &'static str,
+    path: &'static str,
+    keywords: &'static [&'static str],
+}
+
+const LOCAL_CATEGORIES_DE: &[LocalCategoryEntry] = &[
+    LocalCategoryEntry {
+        id: "177831",
+        name: "Fahrräder",
+        path: "Sport > Radsport > Fahrräder",
+        keywords: &[
+            "fahrrad",
+            "mountainbike",
+            "mtb",
+            "enduro",
+            "fully",
+            "ebike",
+            "e-bike",
+            "bike",
+            "rennrad",
+            "gravel",
+        ],
+    },
+    LocalCategoryEntry {
+        id: "177824",
+        name: "Sattelstützen",
+        path: "Sport > Radsport > Fahrradteile & -komponenten > Sattelstützen",
+        keywords: &[
+            "sattelstütze",
+            "sattelstuetze",
+            "dropper",
+            "vario",
+            "seatpost",
+            "giant contact",
+        ],
+    },
+    LocalCategoryEntry {
+        id: "22689",
+        name: "Fahrradständer",
+        path: "Sport > Radsport > Fahrradzubehör > Fahrradständer",
+        keywords: &[
+            "fahrradständer",
+            "fahrradstaender",
+            "hinterbauständer",
+            "ständer",
+            "kickstand",
+        ],
+    },
+    LocalCategoryEntry {
+        id: "22691",
+        name: "Schlösser & Sicherheit",
+        path: "Sport > Radsport > Fahrradzubehör > Schlösser & Sicherheit",
+        keywords: &["fahrradschloss", "schloss", "bügelschloss", "abus", "halterung", "lock"],
+    },
+    LocalCategoryEntry {
+        id: "183068",
+        name: "PC- & Konsolen-VR-Brillen",
+        path: "PC- & Videospiele > VR-Brillen & Zubehör",
+        keywords: &["oculus", "quest", "meta quest", "vr", "virtual reality", "headset"],
+    },
+    LocalCategoryEntry {
+        id: "171957",
+        name: "Sonstige Computer-Komponenten & -Teile",
+        path: "Computer, Tablets & Netzwerk > Computer-Komponenten & -Teile > Sonstige",
+        keywords: &["ovp", "originalverpackung", "leerkarton", "box", "tray", "ryzen", "computer"],
+    },
+    LocalCategoryEntry {
+        id: "164",
+        name: "Prozessoren (CPUs)",
+        path: "Computer, Tablets & Netzwerk > Computer-Komponenten > CPUs",
+        keywords: &["cpu", "prozessor", "intel core", "amd ryzen", "threadripper"],
+    },
+    LocalCategoryEntry {
+        id: "170083",
+        name: "Arbeitsspeicher (RAM)",
+        path: "Computer, Tablets & Netzwerk > Computer-Komponenten > Arbeitsspeicher (RAM)",
+        keywords: &["ram", "ddr4", "ddr5", "sodimm", "arbeitsspeicher", "memory"],
+    },
+    LocalCategoryEntry {
+        id: "175690",
+        name: "Laptop-Dockingstationen",
+        path: "Computer, Tablets & Netzwerk > Notebook- & Desktop-Zubehör > Dockingstationen",
+        keywords: &["docking", "dock", "wd19", "thunderbolt", "usb-c hub", "port replicator"],
+    },
+    LocalCategoryEntry {
+        id: "117042",
+        name: "Ladegeräte & Dockingstationen (Konsolen)",
+        path: "PC- & Videospiele > Zubehör > Ladegeräte & Dockingstationen",
+        keywords: &[
+            "xbox",
+            "playstation",
+            "ps5",
+            "ps4",
+            "nintendo",
+            "controller",
+            "ladestation",
+            "akku",
+            "charger",
+        ],
+    },
+    LocalCategoryEntry {
+        id: "112529",
+        name: "Kopfhörer",
+        path: "TV, Video & Audio > Tragbare Audio & Kopfhörer > Kopfhörer",
+        keywords: &[
+            "kopfhörer",
+            "kopfhoerer",
+            "headphone",
+            "headphones",
+            "earbuds",
+            "airpods",
+            "sony wh",
+            "anc",
+            "bose",
+        ],
+    },
+    LocalCategoryEntry {
+        id: "177",
+        name: "Notebooks & Netbooks",
+        path: "Computer, Tablets & Netzwerk > Notebooks & Netbooks",
+        keywords: &["laptop", "notebook", "macbook", "thinkpad", "ultrabook"],
+    },
+    LocalCategoryEntry {
+        id: "80053",
+        name: "Monitore",
+        path: "Computer, Tablets & Netzwerk > Monitore, Projektoren & Zubehör > Monitore",
+        keywords: &["monitor", "bildschirm", "display", "ultrawide", "4k monitor"],
+    },
+    LocalCategoryEntry {
+        id: "9355",
+        name: "Handys & Smartphones",
+        path: "Handy & Kommunikation > Handys & Smartphones",
+        keywords: &["iphone", "samsung galaxy", "smartphone", "handy", "pixel"],
+    },
+    LocalCategoryEntry {
+        id: "31388",
+        name: "Digitalkameras",
+        path: "Foto & Camcorder > Digitalkameras",
+        keywords: &["kamera", "camera", "dslr", "spiegellos", "canon", "nikon", "fujifilm"],
+    },
+    LocalCategoryEntry {
+        id: "3676",
+        name: "Tastaturen & Mäuse",
+        path: "Computer, Tablets & Netzwerk > Mäuse, Tastaturen & Pointer",
+        keywords: &["tastatur", "keyboard", "maus", "mouse", "logitech", "mechanical"],
+    },
+    LocalCategoryEntry {
+        id: "11176",
+        name: "WLAN-Router",
+        path: "Computer, Tablets & Netzwerk > Heimnetzwerk & Connectivity > Router",
+        keywords: &["router", "fritzbox", "fritz!box", "wlan", "wifi", "mesh", "switch"],
+    },
+    LocalCategoryEntry {
+        id: "631",
+        name: "Elektrowerkzeuge & Handwerkzeug",
+        path: "Heimwerker > Werkzeuge",
+        keywords: &["werkzeug", "bohrer", "akkuschrauber", "makita", "bosch", "wera", "drehmoment"],
+    },
+    LocalCategoryEntry {
+        id: "31387",
+        name: "Armbanduhren",
+        path: "Uhren & Schmuck > Armbanduhren",
+        keywords: &["uhr", "watch", "smartwatch", "garmin", "apple watch", "casio"],
+    },
+    LocalCategoryEntry {
+        id: "93427",
+        name: "Herrenschuhe & Sneaker",
+        path: "Kleidung & Accessoires > Schuhe",
+        keywords: &["schuhe", "sneaker", "stiefel", "laufschuhe", "nike", "adidas", "shoes"],
+    },
+    LocalCategoryEntry {
+        id: "57988",
+        name: "Jacken, Mäntel & Westen",
+        path: "Kleidung & Accessoires > Jacken & Mäntel",
+        keywords: &["jacke", "mantel", "jacket", "outdoor", "regenjacke", "hoodie"],
+    },
+    LocalCategoryEntry {
+        id: "19006",
+        name: "LEGO Baukästen & Sets",
+        path: "Spielzeug > Baukästen & Konstruktion > LEGO",
+        keywords: &["lego", "technic", "star wars lego", "klemmbausteine"],
+    },
+    LocalCategoryEntry {
+        id: "267",
+        name: "Bücher",
+        path: "Bücher & Zeitschriften > Bücher",
+        keywords: &["buch", "roman", "lehrbuch", "book", "fachbuch", "manga"],
+    },
+];
+
+/// Offline/local eBay leaf-category matcher used when Taxonomy API credentials are absent
+/// or as automatic fallback during AI intake & editor lookups.
+pub fn suggest_local_categories(query: &str, _marketplace_id: &str) -> Vec<CategorySuggestion> {
+    let q = query.trim().to_ascii_lowercase();
+    if q.is_empty() {
+        return Vec::new();
+    }
+    let words: Vec<&str> = q
+        .split(|c: char| !c.is_alphanumeric() && c != '-' && c != '!')
+        .filter(|w| w.len() >= 2)
+        .collect();
+
+    let mut scored: Vec<(usize, &LocalCategoryEntry)> = LOCAL_CATEGORIES_DE
+        .iter()
+        .filter_map(|entry| {
+            let mut score = 0usize;
+            for kw in entry.keywords {
+                if q.contains(kw) {
+                    score += 10 + kw.len();
+                } else {
+                    for w in &words {
+                        if kw.contains(w) || w.contains(kw) {
+                            score += 4;
+                        }
+                    }
+                }
+            }
+            let name_lc = entry.name.to_ascii_lowercase();
+            for w in &words {
+                if name_lc.contains(w) {
+                    score += 3;
+                }
+            }
+            if score > 0 {
+                Some((score, entry))
+            } else {
+                None
+            }
+        })
+        .collect();
+
+    scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.id.cmp(b.1.id)));
+    scored
+        .into_iter()
+        .take(6)
+        .map(|(_, e)| CategorySuggestion {
+            category_id: e.id.to_string(),
+            category_name: e.name.to_string(),
+            path: e.path.to_string(),
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -381,5 +627,16 @@ mod tests {
         let gb = catalogue_for_marketplace("EBAY_GB");
         assert_eq!(gb.currency, "GBP");
         assert!(gb.shipping_presets.iter().any(|p| p.service_code == "UK_CollectInPerson"));
+    }
+
+    #[test]
+    fn local_category_matcher_finds_relevant_leaf_ids() {
+        let oculus = suggest_local_categories("Oculus Quest 2 VR Headset", "EBAY_DE");
+        assert_eq!(oculus.first().map(|s| s.category_id.as_str()), Some("183068"));
+
+        let dropper = suggest_local_categories("Giant Dropper Sattelstütze", "EBAY_DE");
+        assert_eq!(dropper.first().map(|s| s.category_id.as_str()), Some("177824"));
+
+        assert!(suggest_local_categories("   ", "EBAY_DE").is_empty());
     }
 }

@@ -16,11 +16,11 @@ use crate::tools::ebay::{
         ReqwestEbayClient,
     },
     images::{
-        crop_image, inspect_image, prepare_jpeg, split_grid, validate_external_image_url,
-        DEFAULT_MAX_EDGE_PX,
+        crop_image, inspect_image, prepare_jpeg, rotate_image, split_grid,
+        validate_external_image_url, DEFAULT_MAX_EDGE_PX,
     },
     llm_vision::{analyze_images_with_llm, ReqwestLlmClient, VisionImageInput},
-    options::catalogue_for_marketplace,
+    options::{catalogue_for_marketplace, suggest_local_categories},
     validation::{has_errors, skus_with_errors, validate_catalog},
     CategoryRules, EbayItem, EbaySellerConfig, ListingStatus, ValidationLevel,
     DEFAULT_TEMP_IMAGE_TTL_HOURS,
@@ -97,6 +97,7 @@ fn row_to_item(row: &sqlx::postgres::PgRow) -> EbayItem {
             .flatten()
             .filter(|s| !s.trim().is_empty()),
         shipping_cost: row.try_get::<Option<f64>, _>("shipping_cost").ok().flatten(),
+        verified: row.try_get::<bool, _>("verified").unwrap_or(false),
         listing_status: ListingStatus::from_db(
             &row.try_get::<String, _>("listing_status").unwrap_or_default(),
         ),
@@ -112,7 +113,7 @@ async fn load_user_items(pool: &PgPool, user_id: Uuid) -> Result<Vec<EbayItem>, 
         "SELECT sku, title, title_en, category_id, price::float8 AS price, \
          start_price::float8 AS start_price, listing_format, quantity, condition, \
          condition_description, brand, model, aspects, description, images, image_urls, \
-         shipping_service, shipping_cost::float8 AS shipping_cost, \
+         shipping_service, shipping_cost::float8 AS shipping_cost, verified, \
          listing_status, ebay_item_id, ebay_offer_id, status_message, reported_at \
          FROM ebay_items WHERE user_id = $1 ORDER BY updated_at DESC, sku ASC",
     )
@@ -258,8 +259,8 @@ async fn upsert_item_db(pool: &PgPool, user_id: Uuid, item: &EbayItem) -> Result
         "INSERT INTO ebay_items (user_id, sku, title, title_en, category_id, price, start_price, \
          listing_format, quantity, condition, condition_description, brand, model, aspects, \
          description, images, image_urls, listing_status, ebay_item_id, ebay_offer_id, status_message, \
-         shipping_service, shipping_cost, updated_at) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, now()) \
+         shipping_service, shipping_cost, verified, updated_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, now()) \
          ON CONFLICT (user_id, sku) DO UPDATE SET \
          title = EXCLUDED.title, title_en = EXCLUDED.title_en, category_id = EXCLUDED.category_id, \
          price = EXCLUDED.price, start_price = EXCLUDED.start_price, listing_format = EXCLUDED.listing_format, \
@@ -267,7 +268,7 @@ async fn upsert_item_db(pool: &PgPool, user_id: Uuid, item: &EbayItem) -> Result
          condition_description = EXCLUDED.condition_description, brand = EXCLUDED.brand, model = EXCLUDED.model, \
          aspects = EXCLUDED.aspects, description = EXCLUDED.description, images = EXCLUDED.images, \
          image_urls = EXCLUDED.image_urls, shipping_service = EXCLUDED.shipping_service, \
-         shipping_cost = EXCLUDED.shipping_cost, updated_at = now()",
+         shipping_cost = EXCLUDED.shipping_cost, verified = EXCLUDED.verified, updated_at = now()",
     )
     .bind(user_id)
     .bind(&item.sku)
@@ -292,6 +293,7 @@ async fn upsert_item_db(pool: &PgPool, user_id: Uuid, item: &EbayItem) -> Result
     .bind(&item.status_message)
     .bind(&item.shipping_service)
     .bind(item.shipping_cost)
+    .bind(item.verified)
     .execute(pool)
     .await?;
     Ok(())
@@ -335,6 +337,8 @@ pub struct UpsertItemRequest {
     pub shipping_service: Option<String>,
     #[serde(default)]
     pub shipping_cost: Option<f64>,
+    #[serde(default)]
+    pub verified: bool,
 }
 
 fn default_format() -> String {
@@ -381,6 +385,7 @@ fn req_to_item(sku: String, req: UpsertItemRequest) -> Result<EbayItem, String> 
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty()),
         shipping_cost: req.shipping_cost.map(|c| c.max(0.0)),
+        verified: req.verified,
         listing_status: ListingStatus::Pending,
         ebay_item_id: String::new(),
         ebay_offer_id: String::new(),
@@ -857,16 +862,20 @@ pub async fn search_categories_handler(
         Err(_) => return internal(),
     };
     let http = ReqwestEbayClient::new();
-    let token = match fetch_app_token(&http, &cfg).await {
-        Ok(t) => t,
-        Err(msg) => return bad_request(msg),
-    };
-    match find_categories(&http, &cfg, &token, params.q.trim()).await {
-        Ok(suggestions) => {
-            (StatusCode::OK, Json(json!({ "suggestions": suggestions }))).into_response()
+    let q_trimmed = params.q.trim();
+    if let Ok(token) = fetch_app_token(&http, &cfg).await {
+        if let Ok(suggestions) = find_categories(&http, &cfg, &token, q_trimmed).await {
+            if !suggestions.is_empty() {
+                return (
+                    StatusCode::OK,
+                    Json(json!({ "suggestions": suggestions, "source": "ebay" })),
+                )
+                    .into_response();
+            }
         }
-        Err(msg) => bad_request(msg),
     }
+    let local = suggest_local_categories(q_trimmed, &cfg.marketplace_id);
+    (StatusCode::OK, Json(json!({ "suggestions": local, "source": "local" }))).into_response()
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -1033,7 +1042,42 @@ pub async fn analyze_handler(
     )
     .await
     {
-        Ok(articles) => (StatusCode::OK, Json(json!({ "articles": articles }))).into_response(),
+        Ok(mut articles) => {
+            let ebay_http = ReqwestEbayClient::new();
+            let app_token = fetch_app_token(&ebay_http, &cfg).await.ok();
+            for draft in &mut articles {
+                let query = if !draft.category_query.trim().is_empty() {
+                    draft.category_query.trim().to_string()
+                } else {
+                    format!("{} {} {}", draft.title, draft.brand, draft.model)
+                };
+                if draft.category_id.trim().is_empty() || draft.category_name.trim().is_empty() {
+                    let mut resolved = None;
+                    if let Some(ref token) = app_token {
+                        if let Ok(sugs) = find_categories(&ebay_http, &cfg, token, &query).await {
+                            resolved = sugs.into_iter().next();
+                        }
+                    }
+                    if resolved.is_none() {
+                        resolved = suggest_local_categories(
+                            &format!("{} {} {}", query, draft.title, draft.brand),
+                            &cfg.marketplace_id,
+                        )
+                        .into_iter()
+                        .next();
+                    }
+                    if let Some(best) = resolved {
+                        if draft.category_id.trim().is_empty() {
+                            draft.category_id = best.category_id;
+                        }
+                        if draft.category_name.trim().is_empty() {
+                            draft.category_name = best.category_name;
+                        }
+                    }
+                }
+            }
+            (StatusCode::OK, Json(json!({ "articles": articles }))).into_response()
+        }
         Err(msg) => bad_request(msg),
     }
 }
@@ -1242,31 +1286,54 @@ pub struct CropRequest {
     pub ttl_hours: Option<i64>,
 }
 
+async fn load_temp_image_by_id_or_token(
+    pool: &PgPool,
+    user_id: Uuid,
+    id_or_token: &str,
+    default_name: &str,
+) -> Result<Option<(String, Vec<u8>)>, sqlx::Error> {
+    let row = if let Ok(uuid) = Uuid::parse_str(id_or_token.trim()) {
+        sqlx::query(
+            "SELECT filename, bytes FROM ebay_temp_images WHERE id = $1 AND user_id = $2 AND expires_at > now()",
+        )
+        .bind(uuid)
+        .bind(user_id)
+        .fetch_optional(pool)
+        .await?
+    } else {
+        sqlx::query(
+            "SELECT filename, bytes FROM ebay_temp_images WHERE public_token = $1 AND user_id = $2 AND expires_at > now()",
+        )
+        .bind(id_or_token.trim())
+        .bind(user_id)
+        .fetch_optional(pool)
+        .await?
+    };
+
+    Ok(row.map(|r| {
+        (
+            r.try_get("filename").unwrap_or_else(|_| default_name.to_string()),
+            r.try_get("bytes").unwrap_or_default(),
+        )
+    }))
+}
+
 pub async fn crop_temp_image_handler(
     AuthenticatedUser(user): AuthenticatedUser,
     Extension(pool): Extension<Arc<PgPool>>,
     headers: HeaderMap,
-    Path(id): Path<Uuid>,
+    Path(id_or_token): Path<String>,
     Json(req): Json<CropRequest>,
 ) -> impl IntoResponse {
-    let row = sqlx::query(
-        "SELECT filename, bytes FROM ebay_temp_images WHERE id = $1 AND user_id = $2 AND expires_at > now()",
-    )
-    .bind(id)
-    .bind(user.id)
-    .fetch_optional(&*pool)
-    .await;
-    let (filename, bytes): (String, Vec<u8>) = match row {
-        Ok(Some(r)) => (
-            r.try_get("filename").unwrap_or_else(|_| "crop.jpg".to_string()),
-            r.try_get("bytes").unwrap_or_default(),
-        ),
-        Ok(None) => return not_found("Image not found or expired"),
-        Err(e) => {
-            tracing::error!("crop_temp_image_handler query failed: {e}");
-            return internal();
-        }
-    };
+    let (filename, bytes) =
+        match load_temp_image_by_id_or_token(&pool, user.id, &id_or_token, "crop.jpg").await {
+            Ok(Some(pair)) => pair,
+            Ok(None) => return not_found("Image not found or expired"),
+            Err(e) => {
+                tracing::error!("crop_temp_image_handler query failed: {e}");
+                return internal();
+            }
+        };
 
     let cropped = match crop_image(
         &bytes,
@@ -1286,6 +1353,55 @@ pub async fn crop_temp_image_handler(
         user.id,
         format!("crop_{filename}"),
         &cropped.bytes,
+        req.ttl_hours.unwrap_or(DEFAULT_TEMP_IMAGE_TTL_HOURS),
+        req.max_edge.unwrap_or(DEFAULT_MAX_EDGE_PX),
+    )
+    .await
+    {
+        Ok(val) => (StatusCode::CREATED, Json(val)).into_response(),
+        Err((status, msg)) => (status, Json(json!({ "error": msg }))).into_response(),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RotateRequest {
+    pub degrees: i32,
+    #[serde(default)]
+    pub max_edge: Option<u32>,
+    #[serde(default)]
+    pub ttl_hours: Option<i64>,
+}
+
+pub async fn rotate_temp_image_handler(
+    AuthenticatedUser(user): AuthenticatedUser,
+    Extension(pool): Extension<Arc<PgPool>>,
+    headers: HeaderMap,
+    Path(id_or_token): Path<String>,
+    Json(req): Json<RotateRequest>,
+) -> impl IntoResponse {
+    let (filename, bytes) =
+        match load_temp_image_by_id_or_token(&pool, user.id, &id_or_token, "rotated.jpg").await {
+            Ok(Some(pair)) => pair,
+            Ok(None) => return not_found("Image not found or expired"),
+            Err(e) => {
+                tracing::error!("rotate_temp_image_handler query failed: {e}");
+                return internal();
+            }
+        };
+
+    let rotated =
+        match rotate_image(&bytes, req.degrees, req.max_edge.unwrap_or(DEFAULT_MAX_EDGE_PX)) {
+            Ok(r) => r,
+            Err(msg) => return bad_request(msg),
+        };
+
+    match store_temp_image(
+        &pool,
+        &headers,
+        user.id,
+        format!("rot_{filename}"),
+        &rotated.bytes,
         req.ttl_hours.unwrap_or(DEFAULT_TEMP_IMAGE_TTL_HOURS),
         req.max_edge.unwrap_or(DEFAULT_MAX_EDGE_PX),
     )
@@ -2047,7 +2163,7 @@ pub async fn agent_guide_handler() -> impl IntoResponse {
                 "options": "GET /api/tools/ebay/options?marketplace=EBAY_DE",
                 "items": "GET|POST /api/tools/ebay/items, PUT|DELETE /api/tools/ebay/items/{sku}",
                 "importExportJson": "POST /api/tools/ebay/items/import-json, GET /api/tools/ebay/items/export-json",
-                "images": "GET|POST /api/tools/ebay/images, POST /api/tools/ebay/images/{id}/crop, POST /api/tools/ebay/images/{id}/split, GET /api/tools/ebay/images/{token}, DELETE /api/tools/ebay/images/{id}",
+                "images": "GET|POST /api/tools/ebay/images, POST /api/tools/ebay/images/{id}/crop, POST /api/tools/ebay/images/{id}/rotate, POST /api/tools/ebay/images/{id}/split, GET /api/tools/ebay/images/{token}, DELETE /api/tools/ebay/images/{id}",
                 "analyze": "POST /api/tools/ebay/analyze",
                 "research": "GET /api/tools/ebay/categories/search?q=..., GET /api/tools/ebay/categories/{id}/rules, POST /api/tools/ebay/price-check",
                 "validateExportPublish": "POST /api/tools/ebay/validate, POST /api/tools/ebay/export-csv, POST /api/tools/ebay/import-results, POST /api/tools/ebay/publish",

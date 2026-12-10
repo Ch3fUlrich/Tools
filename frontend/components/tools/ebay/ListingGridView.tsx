@@ -1,6 +1,7 @@
 'use client';
 
 import React from 'react';
+import { TrashDeleteButton, VerifyCheckboxButton } from './ListingActionButtons';
 import ShippingPicker from './ShippingPicker';
 import type {
   EbayItem,
@@ -17,6 +18,8 @@ interface ListingGridViewProps {
   onEdit: (item: EbayItem) => void;
   onDelete: (sku: string) => void;
   onUpdateShipping: (item: EbayItem, service: string | null, cost: number | null) => Promise<void>;
+  onToggleVerify?: (item: EbayItem) => void;
+  onMaximizeImage?: (item: EbayItem, index: number) => void;
 }
 
 export const ListingGridView: React.FC<ListingGridViewProps> = ({
@@ -27,6 +30,8 @@ export const ListingGridView: React.FC<ListingGridViewProps> = ({
   onEdit,
   onDelete,
   onUpdateShipping,
+  onToggleVerify,
+  onMaximizeImage,
 }) => {
   const symbol = options.currencySymbol || '€';
   const defaultService = settings?.shippingService ?? 'DE_DHLPaket';
@@ -53,6 +58,7 @@ export const ListingGridView: React.FC<ListingGridViewProps> = ({
             key={item.sku}
             className="card"
             data-testid={`grid-card-${item.sku}`}
+            data-verified={item.verified ? 'true' : 'false'}
             style={{
               padding: '0.75rem',
               display: 'flex',
@@ -60,6 +66,12 @@ export const ListingGridView: React.FC<ListingGridViewProps> = ({
               justifyContent: 'space-between',
               gap: '0.6rem',
               overflow: 'visible',
+              ...(item.verified
+                ? {
+                    border: '2px solid var(--success)',
+                    boxShadow: '0 0 0 1px rgba(16, 185, 129, 0.35)',
+                  }
+                : {}),
             }}
           >
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
@@ -81,11 +93,13 @@ export const ListingGridView: React.FC<ListingGridViewProps> = ({
                   <img
                     src={item.imageUrls[0]}
                     alt={item.title}
+                    onClick={onMaximizeImage ? () => onMaximizeImage(item, 0) : undefined}
                     style={{
                       width: '100%',
                       height: '100%',
                       objectFit: 'contain',
                       display: 'block',
+                      cursor: onMaximizeImage ? 'zoom-in' : 'default',
                     }}
                     loading="lazy"
                   />
@@ -116,22 +130,49 @@ export const ListingGridView: React.FC<ListingGridViewProps> = ({
                 </span>
 
                 {item.imageUrls.length > 0 && (
-                  <span
+                  <div
                     style={{
                       position: 'absolute',
                       top: '0.35rem',
                       right: '0.35rem',
-                      padding: '0.1rem 0.45rem',
-                      borderRadius: '9999px',
-                      fontSize: '0.68rem',
-                      fontWeight: 600,
-                      background: 'var(--bg-secondary)',
-                      color: 'var(--fg)',
-                      border: '1px solid var(--card-border)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '0.2rem',
                     }}
                   >
-                    {item.imageUrls.length} 📷
-                  </span>
+                    <span
+                      style={{
+                        padding: '0.1rem 0.45rem',
+                        borderRadius: '9999px',
+                        fontSize: '0.68rem',
+                        fontWeight: 600,
+                        background: 'var(--bg-secondary)',
+                        color: 'var(--fg)',
+                        border: '1px solid var(--card-border)',
+                      }}
+                    >
+                      {item.imageUrls.length} 📷
+                    </span>
+                    {onMaximizeImage && (
+                      <button
+                        type="button"
+                        aria-label={`Maximize image for ${item.sku}`}
+                        onClick={() => onMaximizeImage(item, 0)}
+                        style={{
+                          padding: '0.1rem 0.35rem',
+                          borderRadius: '9999px',
+                          fontSize: '0.68rem',
+                          fontWeight: 700,
+                          background: 'var(--bg-secondary)',
+                          color: 'var(--fg)',
+                          border: '1px solid var(--card-border)',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        ⤢
+                      </button>
+                    )}
+                  </div>
                 )}
               </div>
 
@@ -223,15 +264,19 @@ export const ListingGridView: React.FC<ListingGridViewProps> = ({
               >
                 Edit
               </button>
-              <button
-                type="button"
-                aria-label={`Delete ${item.sku}`}
-                onClick={() => onDelete(item.sku)}
-                className="btn-danger"
-                style={{ padding: '0.35rem 0.6rem', fontSize: '0.75rem', fontWeight: 600 }}
-              >
-                ✕
-              </button>
+              {onToggleVerify && (
+                <VerifyCheckboxButton
+                  sku={item.sku}
+                  verified={Boolean(item.verified)}
+                  onToggle={() => onToggleVerify(item)}
+                  compact
+                />
+              )}
+              <TrashDeleteButton
+                ariaLabel={`Delete ${item.sku}`}
+                onDelete={() => onDelete(item.sku)}
+                compact
+              />
             </div>
           </article>
         );

@@ -10,12 +10,14 @@ import {
   cropTempEbayImage,
   deleteTempEbayImage,
   priceCheckEbay,
+  rotateTempEbayImage,
   searchEbayCategories,
   splitTempEbayImage,
   uploadTempEbayImage,
 } from '@/lib/api/client';
 import { DEFAULT_EBAY_OPTIONS } from '@/lib/ebayOptions';
 import { sanitizeListingHtml } from '@/lib/sanitizeHtml';
+import ImageLightboxModal from './ImageLightboxModal';
 import type {
   DetectedArticleDraft,
   EbayOptionsCatalogue,
@@ -47,6 +49,7 @@ export const AiPhotoIntake: React.FC<AiPhotoIntakeProps> = ({
   const [savedIndices, setSavedIndices] = useState<number[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
 
   const handleFiles = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
@@ -97,6 +100,18 @@ export const AiPhotoIntake: React.FC<AiPhotoIntakeProps> = ({
     }
   };
 
+  const handleRotateImage = async (id: string, degrees: number) => {
+    setError(null);
+    try {
+      const rotated = await rotateTempEbayImage(id, degrees, ttlHours);
+      onTempImagesChange(tempImages.map((img) => (img.id === id ? rotated : img)));
+      setSelectedIds((prev) => prev.map((x) => (x === id ? rotated.id : x)));
+      setStatusMsg(`Rotated photo by ${degrees}°.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Rotation failed');
+    }
+  };
+
   const handleAnalyze = async () => {
     setAnalyzing(true);
     setError(null);
@@ -129,8 +144,12 @@ export const AiPhotoIntake: React.FC<AiPhotoIntakeProps> = ({
       const selectedPhotos = tempImages.filter((t) => selectedIds.includes(t.id));
       let imageUrls: string[] = [];
 
-      const srcImg = selectedPhotos[draft.sourceImageIndex] ?? selectedPhotos[0];
+      let srcImg = selectedPhotos[draft.sourceImageIndex] ?? selectedPhotos[0];
       if (srcImg) {
+        const rotDeg = (((draft.rotationDegrees ?? 0) % 360) + 360) % 360;
+        if (rotDeg === 90 || rotDeg === 180 || rotDeg === 270) {
+          srcImg = await rotateTempEbayImage(srcImg.id, rotDeg, ttlHours);
+        }
         const box = draft.cropBox;
         const isFullFrame =
           !box || (box[0] <= 0.02 && box[1] <= 0.02 && box[2] >= 0.98 && box[3] >= 0.98);
@@ -144,12 +163,13 @@ export const AiPhotoIntake: React.FC<AiPhotoIntakeProps> = ({
           imageUrls.push(cropped.publicUrl);
           // Attach remaining selected photos too so multi-photo articles never drop extra angles
           for (const p of selectedPhotos) {
-            if (p.id !== srcImg.id && !imageUrls.includes(p.publicUrl)) {
+            if (p.id !== (selectedPhotos[draft.sourceImageIndex] ?? selectedPhotos[0])?.id && !imageUrls.includes(p.publicUrl)) {
               imageUrls.push(p.publicUrl);
             }
           }
         } else {
-          imageUrls = selectedPhotos.map((p) => p.publicUrl);
+          const baseId = (selectedPhotos[draft.sourceImageIndex] ?? selectedPhotos[0])?.id;
+          imageUrls = selectedPhotos.map((p) => (p.id === baseId ? srcImg.publicUrl : p.publicUrl));
         }
       }
 
@@ -161,17 +181,21 @@ export const AiPhotoIntake: React.FC<AiPhotoIntakeProps> = ({
         if (!imageUrls.includes(u)) imageUrls.push(u);
       }
 
-      // Try automatic category + market price lookup if eBay app keys are configured
-      let categoryId = '99';
-      if (draft.categoryQuery) {
+      // Use AI-detected/backend-enriched categoryId when present, else look up via query/title
+      let categoryId = draft.categoryId?.trim() || '';
+      const catLookupQuery = draft.categoryQuery?.trim() || `${draft.title} ${draft.brand}`.trim();
+      if (!categoryId && catLookupQuery) {
         try {
-          const cats = await searchEbayCategories(draft.categoryQuery);
+          const cats = await searchEbayCategories(catLookupQuery);
           if (cats.suggestions.length > 0) {
             categoryId = cats.suggestions[0].categoryId;
           }
         } catch {
-          // ignore if eBay credentials are not configured yet
+          // ignore if category lookup fails
         }
+      }
+      if (!categoryId) {
+        categoryId = '99';
       }
 
       let price = draft.estimatedPrice || 15;
@@ -314,7 +338,7 @@ export const AiPhotoIntake: React.FC<AiPhotoIntakeProps> = ({
                 className="grid grid-cols-2 sm:grid-cols-3 gap-3"
                 style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(145px, 1fr))', gap: '0.75rem' }}
               >
-                {tempImages.map((img) => {
+                {tempImages.map((img, imgIdx) => {
                   const isSel = selectedIds.includes(img.id);
                   return (
                     <div
@@ -327,13 +351,34 @@ export const AiPhotoIntake: React.FC<AiPhotoIntakeProps> = ({
                         padding: '0.5rem',
                       }}
                     >
-                      <img
-                        src={img.publicUrl}
-                        alt={img.filename}
-                        onClick={() => toggleSelect(img.id)}
-                        className="w-full h-24 object-cover rounded-lg cursor-pointer"
-                        style={{ width: '100%', height: '6rem', objectFit: 'cover', borderRadius: '0.5rem', cursor: 'pointer', display: 'block' }}
-                      />
+                      <div style={{ position: 'relative' }}>
+                        <img
+                          src={img.publicUrl}
+                          alt={img.filename}
+                          onClick={() => toggleSelect(img.id)}
+                          className="w-full h-24 object-cover rounded-lg cursor-pointer"
+                          style={{ width: '100%', height: '6rem', objectFit: 'cover', borderRadius: '0.5rem', cursor: 'pointer', display: 'block' }}
+                        />
+                        <button
+                          type="button"
+                          aria-label={`Maximize ${img.filename}`}
+                          onClick={() => setLightboxIdx(imgIdx)}
+                          style={{
+                            position: 'absolute',
+                            top: 4,
+                            right: 4,
+                            padding: '0.1rem 0.35rem',
+                            borderRadius: '0.35rem',
+                            background: 'rgba(15,23,42,0.78)',
+                            color: '#ffffff',
+                            border: 'none',
+                            fontSize: '0.7rem',
+                            cursor: 'pointer',
+                          }}
+                        >
+                          ⤢
+                        </button>
+                      </div>
                       <div className="flex items-center justify-between text-xs">
                         <label className="flex items-center gap-1 cursor-pointer truncate">
                           <input
@@ -352,7 +397,25 @@ export const AiPhotoIntake: React.FC<AiPhotoIntakeProps> = ({
                           ✖
                         </button>
                       </div>
-                      <div className="flex gap-1">
+                      <div style={{ display: 'flex', gap: '0.25rem', flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          aria-label={`Rotate ${img.filename} left`}
+                          onClick={() => handleRotateImage(img.id, 270)}
+                          className="op-btn text-[10px]"
+                          style={{ padding: '0.15rem 0.35rem' }}
+                        >
+                          ↺ 90°
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Rotate ${img.filename} right`}
+                          onClick={() => handleRotateImage(img.id, 90)}
+                          className="op-btn text-[10px]"
+                          style={{ padding: '0.15rem 0.35rem' }}
+                        >
+                          ↻ 90°
+                        </button>
                         <button
                           type="button"
                           onClick={() => handleSplit(img.id, 2, 1)}
@@ -471,6 +534,8 @@ export const AiPhotoIntake: React.FC<AiPhotoIntakeProps> = ({
                   </h3>
                   <p className="text-xs" style={{ color: 'var(--muted)' }}>
                     {d.brand} {d.model} · {d.condition}
+                    {d.categoryId ? ` · Cat #${d.categoryId}${d.categoryName ? ` (${d.categoryName})` : ''}` : ''}
+                    {(d.rotationDegrees ?? 0) !== 0 ? ` · Auto-rotate ${d.rotationDegrees}°` : ''}
                     {d.cropBox ? ` · Crop [${d.cropBox.map((n) => n.toFixed(2)).join(', ')}]` : ''}
                   </p>
                   <div
@@ -493,6 +558,20 @@ export const AiPhotoIntake: React.FC<AiPhotoIntakeProps> = ({
             })}
           </div>
         </CardSection>
+      )}
+      {lightboxIdx !== null && tempImages.length > 0 && (
+        <ImageLightboxModal
+          images={tempImages.map((t) => t.publicUrl)}
+          initialIndex={lightboxIdx}
+          title={tempImages[lightboxIdx]?.filename ?? 'Uploaded photo'}
+          onClose={() => setLightboxIdx(null)}
+          onReplaceImage={async (idx, newUrl) => {
+            onTempImagesChange(
+              tempImages.map((img, i) => (i === idx ? { ...img, publicUrl: newUrl } : img))
+            );
+            await onItemSaved();
+          }}
+        />
       )}
     </div>
   );
